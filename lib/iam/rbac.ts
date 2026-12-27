@@ -304,6 +304,10 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
     label: 'Platform Settings & Configuration',
     anyPermissions: ['platform.settings.read', 'platform.settings.update'],
   },
+  {
+    pattern: '/security/sessions',
+    label: 'Active Sessions & Security',
+  },
 ];
 
 export function normalizePlatformPathname(rawPathname: string): string {
@@ -374,6 +378,18 @@ export function evaluatePlatformRouteAccess(
       allowed: false,
       reason: 'UNAUTHENTICATED',
       message: 'Super Admin authentication is required to access this control plane.',
+    };
+  }
+
+  if (
+    context.user.status &&
+    context.user.status !== 'ACTIVE' &&
+    context.user.status !== 'active'
+  ) {
+    return {
+      allowed: false,
+      reason: 'ROLE_NOT_PERMITTED',
+      message: 'Inactive or suspended platform accounts cannot access the control plane.',
     };
   }
 

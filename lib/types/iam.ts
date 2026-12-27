@@ -15,7 +15,8 @@ export type PlatformPermissionAction =
   | 'delete'
   | 'export'
   | 'manage'
-  | 'approve';
+  | 'approve'
+  | 'simulate';
 
 export type PlatformPermissionDomain =
   | 'platform.overview'

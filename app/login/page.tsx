@@ -11,11 +11,14 @@ import {
   ArrowRight,
   Sparkles,
   Info,
+  CheckCircle2,
 } from 'lucide-react';
 import { PlatformAuthCard } from '@/components/auth/PlatformAuthCard';
+import { PlatformAuthLoadingScreen } from '@/components/auth/PlatformAuthLoadingScreen';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { Badge } from '@/components/ui/Badge';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { buildOnboardingRedirectUrl } from '@/lib/auth/onboardingFlow';
 import {
   isPlatformDevControlsEnabled,
   isPlatformMockAuthEnabled,
@@ -29,7 +32,13 @@ function PlatformLoginForm() {
   const returnUrl = getSafePlatformReturnUrl(searchParams.get('returnUrl'), '/');
   const reason = searchParams.get('reason');
 
-  const { initiateLogin, isAuthenticated, isLoading } = usePlatformAuth();
+  const {
+    authState,
+    restrictedAccount,
+    initiateLogin,
+    isAuthenticated,
+    isLoading,
+  } = usePlatformAuth();
 
   const mockEnabled =
     process.env.NODE_ENV !== 'production' && isPlatformMockAuthEnabled();
@@ -39,6 +48,7 @@ function PlatformLoginForm() {
 
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
+  const submittingRef = useRef(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,14 +56,48 @@ function PlatformLoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const isRestrictedState =
+    authState === 'PASSWORD_CHANGE_REQUIRED' ||
+    authState === 'MFA_ENROLLMENT_REQUIRED';
+
   useEffect(() => {
     if (isAuthenticated) {
       router.replace(returnUrl);
+      return;
     }
-  }, [isAuthenticated, returnUrl, router]);
+    if (isRestrictedState) {
+      const target = buildOnboardingRedirectUrl(
+        restrictedAccount ?? {
+          reason:
+            authState === 'PASSWORD_CHANGE_REQUIRED'
+              ? 'password_change_required'
+              : 'mfa_enrollment_required',
+          mustChangePassword: authState === 'PASSWORD_CHANGE_REQUIRED',
+          mfaEnrollmentRequired: authState === 'MFA_ENROLLMENT_REQUIRED',
+        },
+        returnUrl
+      );
+      router.replace(target);
+    }
+  }, [isAuthenticated, isRestrictedState, authState, restrictedAccount, returnUrl, router]);
+
+  if (isRestrictedState) {
+    return (
+      <PlatformAuthLoadingScreen
+        message={
+          authState === 'PASSWORD_CHANGE_REQUIRED'
+            ? 'Redirecting to required password update...'
+            : 'Redirecting to required MFA setup...'
+        }
+      />
+    );
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || isLoading) {
+      return;
+    }
     setErrorMessage(null);
 
     const trimmedEmail = email.trim();
@@ -69,32 +113,42 @@ function PlatformLoginForm() {
       return;
     }
 
-    const res = await initiateLogin({
-      email: trimmedEmail,
-      password,
-      rememberMe,
-    });
+    submittingRef.current = true;
+    try {
+      const res = await initiateLogin({
+        email: trimmedEmail,
+        password,
+        rememberMe,
+      });
 
-    setPassword('');
+      setPassword('');
 
-    if (res.success) {
-      router.replace(returnUrl);
-      return;
+      if (res.success) {
+        router.replace(returnUrl);
+        return;
+      }
+
+      if ('requires2fa' in res && res.requires2fa) {
+        router.push(`/2fa?returnUrl=${encodeURIComponent(returnUrl)}`);
+        return;
+      }
+
+      if ('restricted' in res && res.restricted) {
+        router.replace(buildOnboardingRedirectUrl(res.restrictedAccount, returnUrl));
+        return;
+      }
+
+      if (res.denied) {
+        router.replace(
+          `/403?reason=${encodeURIComponent(res.error || 'Account restricted')}`
+        );
+        return;
+      }
+
+      setErrorMessage(res.error);
+    } finally {
+      submittingRef.current = false;
     }
-
-    if (res.requires2fa) {
-      router.push(`/2fa?returnUrl=${encodeURIComponent(returnUrl)}`);
-      return;
-    }
-
-    if (res.denied) {
-      router.replace(
-        `/403?reason=${encodeURIComponent(res.error || 'Account restricted')}`
-      );
-      return;
-    }
-
-    setErrorMessage(res.error);
   };
 
   const handleFillDemoAccount = (demoEmail: string, demoSecret: string) => {
@@ -121,6 +175,52 @@ function PlatformLoginForm() {
           <AlertBanner variant="info" title="Sign In Required">
             Please authenticate as a registered platform administrator to view that console page.
           </AlertBanner>
+        )}
+
+        {reason === 'logout' && (
+          <AlertBanner variant="info" title="Signed Out">
+            Your platform administrator session has been closed.
+          </AlertBanner>
+        )}
+
+        {reason === 'logout_unconfirmed' && (
+          <AlertBanner variant="warning" title="Local Session Cleared">
+            You have been signed out locally, but the server did not confirm session revocation.
+            If you are on a shared device, close your browser.
+          </AlertBanner>
+        )}
+
+        {reason === 'password_reset' && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Password Updated</p>
+              <p className="text-[11px] opacity-90 mt-0.5">
+                Your password has been reset and previous sessions were revoked. Sign in
+                with your new password to continue.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {(reason === 'invitation_accepted' || reason === 'invitation_mfa_required') && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Account Activated</p>
+              <p className="text-[11px] opacity-90 mt-0.5">
+                {reason === 'invitation_mfa_required'
+                  ? 'Your platform operator account is active. Sign in with your new password to complete mandatory MFA enrollment.'
+                  : 'Your platform operator account is active. Sign in with your new password to continue.'}
+              </p>
+            </div>
+          </div>
         )}
 
         {mockEnabled && (
@@ -222,7 +322,11 @@ function PlatformLoginForm() {
               onChange={(e) => setRememberMe(e.target.checked)}
               className="rounded border-input text-primary focus:ring-ring"
             />
-            <span>Keep simulated console session on this browser</span>
+            <span>
+              {mockEnabled
+                ? 'Keep simulated console session on this browser'
+                : 'Keep me signed in on this browser'}
+            </span>
           </label>
 
           <button

@@ -6,6 +6,7 @@ import { ShieldAlert, ArrowRight, Eye, EyeOff, Lock } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { buildOnboardingRedirectUrl } from '@/lib/auth/onboardingFlow';
 import { isPlatformMockAuthEnabled } from '@/lib/auth/platformAuthConfig';
 import { getSafePlatformReturnUrl } from '@/lib/auth/urlSecurity';
 
@@ -33,6 +34,9 @@ export function PlatformSessionExpiredModal({
 
   const targetEmail = expiredEmail || user?.email || '';
 
+  const mockEnabled =
+    process.env.NODE_ENV !== 'production' && isPlatformMockAuthEnabled();
+
   const handleReauth = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetEmail) {
@@ -52,9 +56,15 @@ export function PlatformSessionExpiredModal({
       return;
     }
 
-    if (res.requires2fa) {
+    if ('requires2fa' in res && res.requires2fa) {
       const safeReturn = getSafePlatformReturnUrl(pathname, '/');
       router.push(`/2fa?returnUrl=${encodeURIComponent(safeReturn)}`);
+      return;
+    }
+
+    if ('restricted' in res && res.restricted) {
+      const safeReturn = getSafePlatformReturnUrl(pathname, '/');
+      router.replace(buildOnboardingRedirectUrl(res.restrictedAccount, safeReturn));
       return;
     }
 
@@ -63,10 +73,11 @@ export function PlatformSessionExpiredModal({
 
   const handleSignInAnotherAccount = async () => {
     dismissSessionExpired();
-    await logout();
+    const logoutRes = await logout();
     const safeReturn = getSafePlatformReturnUrl(pathname, '/');
+    const reason = logoutRes.backendRevoked ? 'expired' : 'logout_unconfirmed';
     router.replace(
-      `/login?returnUrl=${encodeURIComponent(safeReturn)}&reason=expired`
+      `/login?returnUrl=${encodeURIComponent(safeReturn)}&reason=${reason}`
     );
   };
 
@@ -80,7 +91,11 @@ export function PlatformSessionExpiredModal({
           Platform Session Expired
         </span>
       }
-      description="Your simulated Super Admin console session has expired. Re-authenticate to continue."
+      description={
+        mockEnabled
+          ? 'Your simulated Super Admin console session has expired. Re-authenticate to continue.'
+          : 'Your Super Admin console session has expired. Re-authenticate to continue.'
+      }
       size="md"
     >
       <div className="space-y-4">
@@ -92,7 +107,7 @@ export function PlatformSessionExpiredModal({
           ) : (
             <>Your administrator session timed out. </>
           )}
-          {isPlatformMockAuthEnabled() &&
+          {mockEnabled &&
             'In development simulation mode, enter your platform demo password to resume.'}
         </AlertBanner>
 

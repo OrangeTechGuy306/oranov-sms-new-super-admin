@@ -2,13 +2,14 @@
 
 import React, { Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ShieldOff, ArrowLeft, LogIn } from 'lucide-react';
 import { PlatformAuthCard } from '@/components/auth/PlatformAuthCard';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 
 function AccessDeniedContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const reason =
     searchParams.get('reason') ||
@@ -53,7 +54,15 @@ function AccessDeniedContent() {
               </Link>
               <button
                 type="button"
-                onClick={() => void logout()}
+                onClick={() => {
+                  void logout().then((res) => {
+                    router.replace(
+                      res.backendRevoked
+                        ? '/login?reason=logout'
+                        : '/login?reason=logout_unconfirmed'
+                    );
+                  });
+                }}
                 className="inline-flex items-center justify-center h-10 px-4 rounded-lg border border-border bg-card text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
               >
                 Sign Out

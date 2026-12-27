@@ -87,8 +87,20 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
           `super_admin must access ${route}`
         );
       }
-      assert.equal(INITIAL_PLATFORM_PERMISSIONS.length, 50);
-      assert.equal(superAdmin.permissions.length, 50);
+      assert.equal(INITIAL_PLATFORM_PERMISSIONS.length, 52);
+      assert.equal(superAdmin.permissions.length, 52);
+      assert.equal(canPerformPlatformAction(superAdmin, 'tenants.provisioning.dry_run'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('platform_operator'), 'tenants.provisioning.dry_run'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('readonly_auditor'), 'tenants.provisioning.dry_run'), false);
+      assert.equal(canPerformPlatformAction(actorForRole('support_lead'), 'tenants.provisioning.dry_run'), false);
+      assert.equal(canPerformPlatformAction(actorForRole('billing_admin'), 'tenants.provisioning.dry_run'), false);
+      assert.equal(canPerformPlatformAction(actorForRole('compliance_auditor'), 'tenants.provisioning.dry_run'), false);
+      assert.equal(canPerformPlatformAction(superAdmin, 'tenants.provisioning.execute'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('platform_operator'), 'tenants.provisioning.execute'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('readonly_auditor'), 'tenants.provisioning.execute'), false);
+      assert.equal(canPerformPlatformAction(actorForRole('support_lead'), 'tenants.provisioning.execute'), false);
+      assert.equal(canPerformPlatformAction(actorForRole('billing_admin'), 'tenants.provisioning.execute'), false);
+      assert.equal(canPerformPlatformAction(actorForRole('compliance_auditor'), 'tenants.provisioning.execute'), false);
       assert.equal(canPerformPlatformAction(superAdmin, 'operations.approvals.manage'), true);
       assert.equal(canPerformPlatformAction(superAdmin, 'audit.governance.manage'), true);
     });

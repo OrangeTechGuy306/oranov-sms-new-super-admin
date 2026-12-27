@@ -15,35 +15,71 @@ export type ApiErrorCode =
   | "BAD_REQUEST"
   | "AUTHENTICATION_REQUIRED"
   | "SESSION_EXPIRED"
+  | "PASSWORD_CHANGE_REQUIRED"
   | "FORBIDDEN"
+  | "INSUFFICIENT_PERMISSION"
+  | "PLATFORM_CONTEXT_FORBIDDEN"
   | "NOT_FOUND"
   | "CONFLICT"
+  | "IDEMPOTENCY_KEY_CONFLICT"
+  | "IDEMPOTENCY_IN_PROGRESS"
+  | "PRECONDITION_FAILED"
   | "VALIDATION_ERROR"
   | "RATE_LIMITED"
   | "INTERNAL_SERVER_ERROR"
   | "SERVICE_UNAVAILABLE"
   | "NETWORK_ERROR"
   | "REQUEST_CANCELLED"
+  | "REQUEST_TIMEOUT"
   | "INVALID_RESPONSE";
+
+export interface PlatformApiErrorMeta {
+  requestId?: string;
+  correlationId?: string;
+  errorLabel?: string;
+  retryAfterSeconds?: number;
+  idempotencyReplayed?: boolean;
+  etag?: string;
+  timestamp?: string;
+  retrySkipped?: boolean;
+}
 
 export class PlatformApiError extends Error {
   public readonly statusCode: number;
   public readonly code: ApiErrorCode | string;
   public readonly errors?: Record<string, string[]>;
+  public readonly details?: unknown;
   public readonly timestamp: string;
+  public readonly requestId?: string;
+  public readonly correlationId?: string;
+  public readonly errorLabel?: string;
+  public readonly retryAfterSeconds?: number;
+  public readonly idempotencyReplayed?: boolean;
+  public readonly etag?: string;
+  public readonly retrySkipped?: boolean;
 
   constructor(
     message: string,
     statusCode: number = 500,
     code?: ApiErrorCode | string,
-    errors?: Record<string, string[]>
+    errors?: Record<string, string[]>,
+    details?: unknown,
+    meta?: PlatformApiErrorMeta
   ) {
     super(message);
     this.name = "PlatformApiError";
     this.statusCode = statusCode;
     this.code = code || PlatformApiError.inferCode(statusCode);
     this.errors = errors;
-    this.timestamp = new Date().toISOString();
+    this.details = details;
+    this.timestamp = meta?.timestamp || new Date().toISOString();
+    this.requestId = meta?.requestId;
+    this.correlationId = meta?.correlationId;
+    this.errorLabel = meta?.errorLabel;
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
+    this.idempotencyReplayed = meta?.idempotencyReplayed;
+    this.etag = meta?.etag;
+    this.retrySkipped = meta?.retrySkipped;
     Object.setPrototypeOf(this, PlatformApiError.prototype);
   }
 
@@ -57,12 +93,18 @@ export class PlatformApiError extends Error {
         return "FORBIDDEN";
       case 404:
         return "NOT_FOUND";
+      case 408:
+        return "REQUEST_TIMEOUT";
       case 409:
         return "CONFLICT";
+      case 412:
+        return "PRECONDITION_FAILED";
       case 422:
         return "VALIDATION_ERROR";
       case 429:
         return "RATE_LIMITED";
+      case 499:
+        return "REQUEST_CANCELLED";
       case 502:
         return "INVALID_RESPONSE";
       case 503:
@@ -89,11 +131,36 @@ export class PlatformApiError extends Error {
   }
 
   public isConflict(): boolean {
-    return this.statusCode === 409 || this.code === "CONFLICT";
+    return (
+      this.statusCode === 409 ||
+      this.code === "CONFLICT" ||
+      this.code === "IDEMPOTENCY_KEY_CONFLICT" ||
+      this.code === "IDEMPOTENCY_IN_PROGRESS"
+    );
+  }
+
+  public isPreconditionFailed(): boolean {
+    return this.statusCode === 412 || this.code === "PRECONDITION_FAILED";
   }
 
   public isNotFound(): boolean {
     return this.statusCode === 404 || this.code === "NOT_FOUND";
+  }
+
+  public isRateLimited(): boolean {
+    return this.statusCode === 429 || this.code === "RATE_LIMITED";
+  }
+
+  public isCancelled(): boolean {
+    return this.statusCode === 499 || this.code === "REQUEST_CANCELLED";
+  }
+
+  public isTimeout(): boolean {
+    return this.statusCode === 408 || this.code === "REQUEST_TIMEOUT";
+  }
+
+  public isServerError(): boolean {
+    return this.statusCode >= 500;
   }
 
   public isNetworkError(): boolean {
@@ -109,7 +176,11 @@ export class PlatformApiError extends Error {
   }
 
   public isRetryable(): boolean {
-    return this.statusCode >= 500 || this.statusCode === 429;
+    return (
+      this.statusCode >= 500 ||
+      this.statusCode === 429 ||
+      this.statusCode === 408
+    );
   }
 }
 
@@ -119,6 +190,20 @@ export function getUserFriendlyPlatformError(error: unknown): {
   retryable: boolean;
 } {
   if (error instanceof PlatformApiError) {
+    if (error.isCancelled()) {
+      return {
+        title: "Request Cancelled",
+        message: "The platform request was cancelled before it completed.",
+        retryable: false,
+      };
+    }
+    if (error.isTimeout()) {
+      return {
+        title: "Request Timed Out",
+        message: "The platform service took too long to respond. Please retry.",
+        retryable: true,
+      };
+    }
     if (error.isAuthError()) {
       return {
         title: "Platform Session Required",
@@ -140,6 +225,13 @@ export function getUserFriendlyPlatformError(error: unknown): {
         retryable: false,
       };
     }
+    if (error.isPreconditionFailed()) {
+      return {
+        title: "Record Out of Date",
+        message: error.message || "This platform record changed since you loaded it. Refresh and retry.",
+        retryable: false,
+      };
+    }
     if (error.isConflict()) {
       return {
         title: "Conflict Detected",
@@ -154,6 +246,15 @@ export function getUserFriendlyPlatformError(error: unknown): {
         retryable: false,
       };
     }
+    if (error.isRateLimited()) {
+      return {
+        title: "Rate Limit Reached",
+        message: error.retryAfterSeconds
+          ? `Too many requests. Wait ${error.retryAfterSeconds} seconds before retrying.`
+          : error.message || "Too many requests. Please wait a moment and try again.",
+        retryable: true,
+      };
+    }
     if (error.isInvalidResponse()) {
       return {
         title: "Unexpected Response",
@@ -165,6 +266,13 @@ export function getUserFriendlyPlatformError(error: unknown): {
       return {
         title: "Platform API Unavailable",
         message: "Unable to reach the platform service endpoint. Check connectivity and retry.",
+        retryable: true,
+      };
+    }
+    if (error.isServerError()) {
+      return {
+        title: "Platform Service Error",
+        message: error.message || "An unexpected platform server error occurred. Please retry.",
         retryable: true,
       };
     }

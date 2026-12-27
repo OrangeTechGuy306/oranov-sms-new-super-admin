@@ -122,7 +122,7 @@ describe('Phase P0-1: Super Admin Platform Authentication & Identity Isolation',
 
       assert.equal(init.status, 'requires_2fa');
       assert.equal(init.challenge.email, 'alexander.s@saas-platform.internal');
-      assert.ok(init.challenge.simulatedNotice.includes('Frontend simulation only'));
+      assert.ok(init.challenge.simulatedNotice?.includes('Frontend simulation only'));
       // Session must NOT be established before 2FA finishes
       assert.equal(platformAuthService.getCachedSession(), null);
 

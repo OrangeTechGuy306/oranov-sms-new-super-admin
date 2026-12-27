@@ -7,12 +7,19 @@
  * - Production builds fail closed with zero implicit demo identities or auto-login.
  */
 
+export const PLATFORM_RESTRICTED_SETUP_PATHS = [
+  '/change-password',
+  '/mfa-enroll',
+] as const;
+
 export const PLATFORM_PUBLIC_AUTH_PATHS = [
   '/login',
   '/forgot-password',
   '/reset-password',
   '/accept-invitation',
   '/2fa',
+  '/change-password',
+  '/mfa-enroll',
   '/403',
   '/access-denied',
 ] as const;
@@ -38,6 +45,12 @@ export function isPlatformDevControlsEnabled(): boolean {
 
 export function isPlatformPublicAuthPath(pathname: string): boolean {
   return PLATFORM_PUBLIC_AUTH_PATHS.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`)
+  );
+}
+
+export function isPlatformRestrictedSetupPath(pathname: string): boolean {
+  return PLATFORM_RESTRICTED_SETUP_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
 }

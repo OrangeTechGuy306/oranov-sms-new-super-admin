@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { OrganizationCreationLiveView } from '@/components/organizations/OrganizationCreationLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { Badge } from '@/components/ui/Badge';
@@ -123,7 +125,7 @@ function derivePrimaryClassification(categories: CanonicalSchoolType[]): SchoolC
   return categories[0] || 'combined';
 }
 
-export default function OrganizationRegistrationWizardPage() {
+function OrganizationRegistrationWizardMockView() {
   const { plans, organizations, modules, createOrganization } = usePlatformStore();
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -1316,4 +1318,11 @@ export default function OrganizationRegistrationWizardPage() {
       )}
     </div>
   );
+}
+
+export default function OrganizationRegistrationWizardPage() {
+  if (getPlatformDataSourceMode() === 'api') {
+    return <OrganizationCreationLiveView />;
+  }
+  return <OrganizationRegistrationWizardMockView />;
 }

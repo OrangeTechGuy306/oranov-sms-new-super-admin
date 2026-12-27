@@ -19,7 +19,15 @@
       }
     ],
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "@sms/contracts": ["../packages/contracts/src/index.ts"],
+      "@sms/contracts/canonical": ["../packages/contracts/src/canonical/index.ts"],
+      "@sms/contracts/canonical-contract": ["../packages/contracts/src/canonical/canonical-contract.ts"],
+      "@sms/contracts/canonical-entitlements": ["../packages/contracts/src/canonical/canonical-entitlements.ts"],
+      "@sms/contracts/canonical-registry-snapshot": ["../packages/contracts/src/canonical/canonical-registry-snapshot.ts"],
+      "@sms/contracts/canonical-lifecycle": ["../packages/contracts/src/canonical/canonical-lifecycle.ts"],
+      "@sms/contracts/canonical-onboarding": ["../packages/contracts/src/canonical/canonical-onboarding.ts"],
+      "@sms/contracts/canonical-operations": ["../packages/contracts/src/canonical/canonical-operations.ts"]
     }
   },
   "include": [

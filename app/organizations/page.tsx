@@ -5,14 +5,26 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { usePlatformOrganizationsDirectory } from '@/hooks/usePlatformOrganizationsDirectory';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DataTable, Column } from '@/components/ui/DataTable';
 import { Badge } from '@/components/ui/Badge';
 import { SearchFilterBar } from '@/components/ui/SearchFilterBar';
+import { AlertBanner } from '@/components/ui/AlertBanner';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Organization, OrganizationLifecycleStatus } from '@/lib/types';
 import { normalizeTenantLifecycleStatus } from '@/lib/lifecycle/canonical-lifecycle';
+import {
+  BACKEND_INSTITUTION_TYPE_FILTER_OPTIONS,
+  BACKEND_LIFECYCLE_FILTER_OPTIONS,
+  DIRECTORY_MAX_SEARCH_LENGTH,
+  DIRECTORY_PAGE_SIZE_OPTIONS,
+  type OrganizationDirectoryItem,
+} from '@/lib/organizations/organizationsDirectoryMapper';
 import { generateCsvContent, downloadCsvFile } from '@/lib/utils/csv-export';
+import { formatDate } from '@/lib/utils/formatters';
 import {
   UserPlus,
   AlertTriangle,
@@ -20,15 +32,459 @@ import {
   Eye,
   Download,
   Building2,
+  RefreshCw,
+  Lock,
 } from 'lucide-react';
 
-export default function OrganizationsDirectoryPage() {
+function OrganizationsDirectoryLiveView() {
+  const router = useRouter();
+  const directory = usePlatformOrganizationsDirectory();
+
+  const {
+    canReadOrganizations,
+    canCreateOrganizations,
+    searchInput,
+    debouncedSearch,
+    lifecycleStatus,
+    institutionType,
+    countryInput,
+    countryFilterError,
+    pageSize,
+    items,
+    meta,
+    isInitialLoading,
+    isFetching,
+    isRefreshing,
+    hasLoadedOnce,
+    error,
+    planLookupStatus,
+    lastLoadedAt,
+    emptyStateKind,
+    hasActiveFilters,
+    setSearchInput,
+    clearSearch,
+    setLifecycleStatus,
+    setInstitutionType,
+    setCountryInput,
+    setPage,
+    setPageSize,
+    resetFilters,
+    refresh,
+  } = directory;
+
+  const columns: Column<OrganizationDirectoryItem>[] = useMemo(
+    () => [
+      {
+        key: 'organization',
+        header: 'School Organization',
+        className: 'min-w-[240px]',
+        render: (org) => {
+          const secondaryHost = org.customDomain || org.subdomain;
+          return (
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0 uppercase">
+                {org.code.slice(0, 2)}
+              </div>
+              <div className="min-w-0">
+                <Link
+                  href={`/organizations/${encodeURIComponent(org.id)}`}
+                  className="font-semibold text-foreground hover:text-primary hover:underline truncate block"
+                >
+                  {org.name}
+                </Link>
+                {org.legalName && (
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {org.legalName}
+                  </p>
+                )}
+                <p className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-1.5 font-mono">
+                  <span>Code: {org.code}</span>
+                  <span>•</span>
+                  <span className="truncate max-w-[180px]" title={secondaryHost}>
+                    {secondaryHost}
+                  </span>
+                </p>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'institutionType',
+        header: 'Type',
+        className: 'min-w-[130px]',
+        render: (org) => (
+          <div className="flex flex-col gap-0.5 text-xs">
+            <span className="font-medium text-foreground">
+              {org.institutionTypeLabel ?? '—'}
+            </span>
+            {org.ownershipTypeLabel && (
+              <span className="text-[11px] text-muted-foreground">
+                {org.ownershipTypeLabel}
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: 'status',
+        header: 'Lifecycle Status',
+        className: 'whitespace-nowrap',
+        render: (org) => <Badge status={org.lifecycleStatus} dot size="sm" />,
+      },
+      {
+        key: 'onboarding',
+        header: 'Onboarding',
+        className: 'whitespace-nowrap',
+        render: (org) =>
+          org.onboardingStatus ? (
+            <Badge status={org.onboardingStatus} size="sm" />
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
+        key: 'plan',
+        header: 'Plan',
+        className: 'min-w-[120px]',
+        render: (org) => {
+          if (!org.planId) {
+            return (
+              <span className="text-xs text-muted-foreground" title="No active subscription plan assigned">
+                —
+              </span>
+            );
+          }
+          return (
+            <span
+              className={
+                org.isPlanNameResolved
+                  ? 'font-medium text-xs text-foreground'
+                  : 'font-mono text-[11px] text-muted-foreground'
+              }
+              title={
+                org.isPlanNameResolved
+                  ? `Plan ID: ${org.planId}`
+                  : 'Plan ID from organization record'
+              }
+            >
+              {org.planLabel}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'location',
+        header: 'Location',
+        className: 'min-w-[130px]',
+        render: (org) => (
+          <div className="flex flex-col gap-0.5 text-xs">
+            <span className="text-foreground">
+              {org.locationLabel ?? '—'}
+            </span>
+            {org.currency && (
+              <span className="text-[10px] text-muted-foreground font-mono">
+                {org.currency}
+                {org.timezone ? ` • ${org.timezone}` : ''}
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: 'createdAt',
+        header: 'Created',
+        className: 'whitespace-nowrap text-xs text-muted-foreground',
+        render: (org) => (org.createdAt ? formatDate(org.createdAt) : '—'),
+      },
+      {
+        key: 'actions',
+        header: 'Actions',
+        align: 'right',
+        className: 'whitespace-nowrap',
+        render: (org) => (
+          <div
+            className="flex items-center justify-end gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Link
+              href={`/organizations/${encodeURIComponent(org.id)}`}
+              title={`Inspect ${org.name}`}
+              aria-label={`Inspect ${org.name}`}
+              className="p-1.5 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        ),
+      },
+    ],
+    []
+  );
+
+  if (!canReadOrganizations) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="School Organization Management"
+          description="Search, inspect, and navigate multi-tenant school organizations across the platform."
+        />
+        <EmptyState
+          icon={<Lock className="w-8 h-8 text-muted-foreground" />}
+          title="Access Restricted"
+          description="Your platform role does not include the organizations.read permission required to view the Organizations Directory."
+        />
+      </div>
+    );
+  }
+
+  const isHardErrorWithoutData = Boolean(error && items.length === 0);
+
+  let emptyMessage = 'No school organizations have been registered yet.';
+  let emptyAction: React.ReactNode = null;
+
+  if (emptyStateKind === 'no_search_results') {
+    emptyMessage = `No organizations matched "${debouncedSearch}". Search covers organization name, code, and slug.`;
+    emptyAction = (
+      <button
+        type="button"
+        onClick={clearSearch}
+        className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors"
+      >
+        Clear Search
+      </button>
+    );
+  } else if (emptyStateKind === 'no_filter_results') {
+    emptyMessage = 'No school organizations matched the selected filters.';
+    emptyAction = (
+      <button
+        type="button"
+        onClick={resetFilters}
+        className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors"
+      >
+        Reset Filters
+      </button>
+    );
+  } else if (emptyStateKind === 'no_search_and_filter_results') {
+    emptyMessage =
+      'No school organizations matched your search query and selected filters.';
+    emptyAction = (
+      <button
+        type="button"
+        onClick={resetFilters}
+        className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors"
+      >
+        Reset Search &amp; Filters
+      </button>
+    );
+  } else if (canCreateOrganizations) {
+    emptyAction = (
+      <Link
+        href="/organizations/new"
+        className="inline-flex items-center gap-2 px-3.5 py-2 bg-primary text-primary-foreground font-semibold text-xs rounded-lg hover:bg-primary/90 transition-colors"
+      >
+        <UserPlus className="w-3.5 h-3.5" />
+        Onboard New School
+      </Link>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="School Organization Management"
+        description="Search, inspect, and navigate multi-tenant school organizations across the platform."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={isFetching}
+              aria-label="Refresh organizations directory"
+              className="inline-flex items-center gap-2 px-3 py-2 bg-card border border-border text-foreground hover:bg-muted disabled:opacity-60 font-semibold text-xs rounded-lg transition-colors shadow-2xs"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-muted-foreground ${
+                  isRefreshing ? 'animate-spin' : ''
+                }`}
+              />
+              {isRefreshing ? 'Refreshing...' : 'Refresh'}
+            </button>
+            {canCreateOrganizations && (
+              <Link
+                href="/organizations/new"
+                className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground font-semibold text-xs rounded-lg hover:bg-primary/90 transition-colors shadow-xs"
+              >
+                <UserPlus className="w-4 h-4" />
+                Onboard New School
+              </Link>
+            )}
+          </div>
+        }
+      />
+
+      {error && !isHardErrorWithoutData && (
+        <AlertBanner
+          variant={error.isForbidden ? 'warning' : 'error'}
+          title={error.title}
+          action={
+            error.retryable ? (
+              <button
+                type="button"
+                onClick={refresh}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-card border border-border text-foreground text-xs font-semibold hover:bg-muted transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry
+              </button>
+            ) : undefined
+          }
+        >
+          {error.message}
+        </AlertBanner>
+      )}
+
+      {/* Search & Backend-Supported Filters */}
+      <div className="space-y-1.5">
+        <SearchFilterBar
+          searchQuery={searchInput}
+          onSearchChange={setSearchInput}
+          searchMaxLength={DIRECTORY_MAX_SEARCH_LENGTH}
+          searchPlaceholder="Search by organization name, code, or slug..."
+          hasActiveFilters={hasActiveFilters}
+          resultCount={hasLoadedOnce && !error ? meta.total : undefined}
+          onReset={resetFilters}
+          filters={[
+            {
+              key: 'lifecycleStatus',
+              label: 'Lifecycle Status',
+              value: lifecycleStatus,
+              onChange: setLifecycleStatus,
+              options: BACKEND_LIFECYCLE_FILTER_OPTIONS,
+            },
+            {
+              key: 'institutionType',
+              label: 'Institution Type',
+              value: institutionType,
+              onChange: setInstitutionType,
+              options: BACKEND_INSTITUTION_TYPE_FILTER_OPTIONS,
+            },
+          ]}
+          actions={
+            <input
+              id="filter-country"
+              type="text"
+              inputMode="text"
+              maxLength={2}
+              value={countryInput}
+              onChange={(e) => setCountryInput(e.target.value)}
+              placeholder="Country (ISO-2)"
+              aria-label="Filter by 2-letter ISO country code"
+              aria-invalid={Boolean(countryFilterError)}
+              className="w-36 px-3 py-2 bg-card text-foreground text-sm uppercase font-mono rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-primary/40 transition-colors placeholder:normal-case placeholder:font-sans placeholder:text-muted-foreground/70"
+            />
+          }
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span>
+            Live directory data • Search matches name, code, and slug.
+            {lastLoadedAt ? ` Synced ${formatDate(lastLoadedAt, true)}.` : ''}
+          </span>
+          {countryFilterError ? (
+            <span role="alert" className="text-rose-600 dark:text-rose-400 font-medium">
+              {countryFilterError}
+            </span>
+          ) : isRefreshing ? (
+            <span className="font-medium text-foreground">Updating results...</span>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Main Content */}
+      {isHardErrorWithoutData && error ? (
+        <EmptyState
+          icon={
+            error.isForbidden ? (
+              <Lock className="w-8 h-8 text-amber-600 dark:text-amber-400" />
+            ) : (
+              <AlertTriangle className="w-8 h-8 text-rose-600 dark:text-rose-400" />
+            )
+          }
+          title={error.title}
+          description={error.message}
+          action={
+            error.retryable ? (
+              <button
+                type="button"
+                onClick={refresh}
+                className="inline-flex items-center gap-2 px-3.5 py-2 bg-card border border-border text-foreground hover:bg-muted font-semibold text-xs rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry Loading Directory
+              </button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <DataTable
+          columns={columns}
+          data={items}
+          keyExtractor={(org) => org.id}
+          isLoading={isInitialLoading}
+          className={isRefreshing ? 'opacity-80 transition-opacity' : undefined}
+          pagination={{
+            page: meta.page,
+            pageSize,
+            total: meta.total,
+            totalPages: meta.totalPages,
+            hasNextPage: meta.hasNextPage,
+            hasPrevPage: meta.hasPrevPage,
+            pageSizeOptions: DIRECTORY_PAGE_SIZE_OPTIONS,
+            onPageChange: setPage,
+            onPageSizeChange: setPageSize,
+            disabled: isFetching,
+          }}
+          onRowClick={(org) =>
+            router.push(`/organizations/${encodeURIComponent(org.id)}`)
+          }
+          emptyMessage={emptyMessage}
+          emptyAction={emptyAction}
+        />
+      )}
+
+      {!isHardErrorWithoutData &&
+        (planLookupStatus === 'forbidden' ||
+          planLookupStatus === 'unavailable') && (
+          <p className="text-[11px] text-muted-foreground">
+            {planLookupStatus === 'forbidden'
+              ? 'Plan display names require billing.subscriptions.read; assigned plan IDs are shown directly.'
+              : 'Plan catalogue lookup is temporarily unavailable; assigned plan IDs are shown directly.'}
+          </p>
+        )}
+    </div>
+  );
+}
+
+/**
+ * Explicit non-production mock/fixture directory preserved strictly for local
+ * `NEXT_PUBLIC_DATA_SOURCE=mock` development. Production builds always render
+ * `OrganizationsDirectoryLiveView`.
+ */
+function OrganizationsDirectoryMockView() {
   const router = useRouter();
   const { can } = usePlatformAuth();
   const canCreateOrg = can('organizations.create');
   const canManageLifecycle = can('organizations.lifecycle.manage');
-  const canExportDirectory = can('platform.overview.export') || can('organizations.update');
-  const { organizations, plans, campuses, evaluateOrganizationReadiness, setOrganizationStatus } = usePlatformStore();
+  const canExportDirectory =
+    can('platform.overview.export') || can('organizations.update');
+  const {
+    organizations,
+    plans,
+    campuses,
+    evaluateOrganizationReadiness,
+    setOrganizationStatus,
+  } = usePlatformStore();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -38,7 +494,6 @@ export default function OrganizationsDirectoryPage() {
   const [campusFilter, setCampusFilter] = useState('all');
   const [suspensionReason, setSuspensionReason] = useState('');
 
-  // Confirmation dialog state for lifecycle actions
   const [confirmTarget, setConfirmTarget] = useState<{
     org: Organization;
     newStatus: OrganizationLifecycleStatus;
@@ -48,7 +503,6 @@ export default function OrganizationsDirectoryPage() {
 
   const filteredOrganizations = useMemo(() => {
     return organizations.filter((org) => {
-      // Search
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matches =
@@ -60,7 +514,6 @@ export default function OrganizationsDirectoryPage() {
         if (!matches) return false;
       }
 
-      // Status (supports canonical + legacy filter aliases cleanly)
       if (statusFilter !== 'all') {
         const normalizedOrg = normalizeTenantLifecycleStatus(org.status);
         const normalizedFilter = normalizeTenantLifecycleStatus(statusFilter);
@@ -69,22 +522,24 @@ export default function OrganizationsDirectoryPage() {
         }
       }
 
-      // Plan
       if (planFilter !== 'all' && org.planId !== planFilter) {
         return false;
       }
 
-      // Classification
-      if (classificationFilter !== 'all' && org.classification !== classificationFilter) {
+      if (
+        classificationFilter !== 'all' &&
+        org.classification !== classificationFilter
+      ) {
         return false;
       }
 
-      // Provisioning Status
-      if (provisioningFilter !== 'all' && (org.provisioningStatus || 'not_started') !== provisioningFilter) {
+      if (
+        provisioningFilter !== 'all' &&
+        (org.provisioningStatus || 'not_started') !== provisioningFilter
+      ) {
         return false;
       }
 
-      // Campus Count Filter
       if (campusFilter !== 'all') {
         const count = campuses.filter((c) => c.organizationId === org.id).length;
         if (campusFilter === 'zero' && count !== 0) return false;
@@ -94,7 +549,16 @@ export default function OrganizationsDirectoryPage() {
 
       return true;
     });
-  }, [organizations, campuses, searchQuery, statusFilter, planFilter, classificationFilter, provisioningFilter, campusFilter]);
+  }, [
+    organizations,
+    campuses,
+    searchQuery,
+    statusFilter,
+    planFilter,
+    classificationFilter,
+    provisioningFilter,
+    campusFilter,
+  ]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -161,17 +625,19 @@ export default function OrganizationsDirectoryPage() {
     });
 
     const csv = generateCsvContent(headers, rows);
-    downloadCsvFile(`school-organizations-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    downloadCsvFile(
+      `school-organizations-${new Date().toISOString().slice(0, 10)}.csv`,
+      csv
+    );
   };
 
   const handleConfirmAction = () => {
     if (!confirmTarget) return;
-    const reason = confirmTarget.newStatus === 'suspended' ? suspensionReason : 'Super-admin lifecycle transition';
-    setOrganizationStatus(
-      confirmTarget.org.id,
-      confirmTarget.newStatus,
-      reason
-    );
+    const reason =
+      confirmTarget.newStatus === 'suspended'
+        ? suspensionReason
+        : 'Super-admin lifecycle transition';
+    setOrganizationStatus(confirmTarget.org.id, confirmTarget.newStatus, reason);
     setConfirmTarget(null);
     setSuspensionReason('');
   };
@@ -225,10 +691,14 @@ export default function OrganizationsDirectoryPage() {
           <div className="flex flex-col text-xs">
             <span className="inline-flex items-center gap-1 font-semibold text-foreground">
               <Building2 className="w-3.5 h-3.5 text-muted-foreground" />
-              {orgCampuses.length} {orgCampuses.length === 1 ? 'Campus' : 'Campuses'}
+              {orgCampuses.length}{' '}
+              {orgCampuses.length === 1 ? 'Campus' : 'Campuses'}
             </span>
             {mainCampus && (
-              <span className="text-[10px] text-muted-foreground truncate max-w-[120px]" title={`Main: ${mainCampus.name}`}>
+              <span
+                className="text-[10px] text-muted-foreground truncate max-w-[120px]"
+                title={`Main: ${mainCampus.name}`}
+              >
                 Main: {mainCampus.name}
               </span>
             )}
@@ -253,11 +723,16 @@ export default function OrganizationsDirectoryPage() {
       header: 'Readiness',
       render: (org) => {
         const readiness = evaluateOrganizationReadiness(org.id);
-        if (!readiness) return <span className="text-xs text-muted-foreground">—</span>;
+        if (!readiness)
+          return <span className="text-xs text-muted-foreground">—</span>;
         return (
           <div className="flex flex-col gap-0.5">
-            <Badge variant={readiness.hasBlockers ? 'warning' : 'success'} size="sm">
-              {readiness.completedCount}/{readiness.totalCount} ({readiness.score}%)
+            <Badge
+              variant={readiness.hasBlockers ? 'warning' : 'success'}
+              size="sm"
+            >
+              {readiness.completedCount}/{readiness.totalCount} (
+              {readiness.score}%)
             </Badge>
           </div>
         );
@@ -272,10 +747,10 @@ export default function OrganizationsDirectoryPage() {
           status === 'simulated_complete'
             ? 'success'
             : status === 'simulated_failed'
-            ? 'error'
-            : status === 'simulated_in_progress'
-            ? 'info'
-            : 'neutral';
+              ? 'error'
+              : status === 'simulated_in_progress'
+                ? 'info'
+                : 'neutral';
         return (
           <Badge variant={variant} size="sm">
             {status.replace(/_/g, ' ')}
@@ -288,7 +763,10 @@ export default function OrganizationsDirectoryPage() {
       header: 'Actions',
       align: 'right',
       render: (org) => (
-        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="flex items-center justify-end gap-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
           <Link
             href={`/organizations/${org.id}`}
             title="Inspect Organization"
@@ -297,57 +775,60 @@ export default function OrganizationsDirectoryPage() {
             <Eye className="w-3.5 h-3.5" />
           </Link>
 
-          {canManageLifecycle && ((normalizeTenantLifecycleStatus(org.status) === 'registration_pending' ||
-          normalizeTenantLifecycleStatus(org.status) === 'awaiting_activation') ? (
-            <button
-              type="button"
-              onClick={() =>
-                setConfirmTarget({
-                  org,
-                  newStatus: 'active',
-                  actionLabel: 'Approve & Activate School',
-                  variant: 'primary',
-                })
-              }
-              title="Activate Pending School"
-              className="p-1.5 rounded-lg border border-primary/30 text-primary hover:bg-primary/10 transition-colors"
-            >
-              <CheckCircle className="w-3.5 h-3.5" />
-            </button>
-          ) : normalizeTenantLifecycleStatus(org.status) === 'active' ||
-            normalizeTenantLifecycleStatus(org.status) === 'trial' ? (
-            <button
-              type="button"
-              onClick={() =>
-                setConfirmTarget({
-                  org,
-                  newStatus: 'suspended',
-                  actionLabel: 'Suspend School',
-                  variant: 'danger',
-                })
-              }
-              title="Suspend School"
-              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950 transition-colors"
-            >
-              <AlertTriangle className="w-3.5 h-3.5" />
-            </button>
-          ) : normalizeTenantLifecycleStatus(org.status) === 'suspended' ? (
-            <button
-              type="button"
-              onClick={() =>
-                setConfirmTarget({
-                  org,
-                  newStatus: 'active',
-                  actionLabel: 'Reactivate School',
-                  variant: 'primary',
-                })
-              }
-              title="Reactivate School"
-              className="p-1.5 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 dark:border-emerald-900 dark:hover:bg-emerald-950 transition-colors"
-            >
-              <CheckCircle className="w-3.5 h-3.5" />
-            </button>
-          ) : null)}
+          {canManageLifecycle &&
+            (normalizeTenantLifecycleStatus(org.status) ===
+              'registration_pending' ||
+            normalizeTenantLifecycleStatus(org.status) ===
+              'awaiting_activation' ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmTarget({
+                    org,
+                    newStatus: 'active',
+                    actionLabel: 'Approve & Activate School',
+                    variant: 'primary',
+                  })
+                }
+                title="Activate Pending School"
+                className="p-1.5 rounded-lg border border-primary/30 text-primary hover:bg-primary/10 transition-colors"
+              >
+                <CheckCircle className="w-3.5 h-3.5" />
+              </button>
+            ) : normalizeTenantLifecycleStatus(org.status) === 'active' ||
+              normalizeTenantLifecycleStatus(org.status) === 'trial' ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmTarget({
+                    org,
+                    newStatus: 'suspended',
+                    actionLabel: 'Suspend School',
+                    variant: 'danger',
+                  })
+                }
+                title="Suspend School"
+                className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950 transition-colors"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+              </button>
+            ) : normalizeTenantLifecycleStatus(org.status) === 'suspended' ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmTarget({
+                    org,
+                    newStatus: 'active',
+                    actionLabel: 'Reactivate School',
+                    variant: 'primary',
+                  })
+                }
+                title="Reactivate School"
+                className="p-1.5 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 dark:border-emerald-900 dark:hover:bg-emerald-950 transition-colors"
+              >
+                <CheckCircle className="w-3.5 h-3.5" />
+              </button>
+            ) : null)}
         </div>
       ),
     },
@@ -383,7 +864,6 @@ export default function OrganizationsDirectoryPage() {
         }
       />
 
-      {/* Filter and Search Bar */}
       <SearchFilterBar
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -400,8 +880,14 @@ export default function OrganizationsDirectoryPage() {
               { label: 'All Lifecycle Statuses', value: 'all' },
               { label: 'Draft', value: 'draft' },
               { label: 'Registration Pending', value: 'registration_pending' },
-              { label: 'Onboarding In Progress', value: 'onboarding_in_progress' },
-              { label: 'Awaiting Configuration', value: 'awaiting_configuration' },
+              {
+                label: 'Onboarding In Progress',
+                value: 'onboarding_in_progress',
+              },
+              {
+                label: 'Awaiting Configuration',
+                value: 'awaiting_configuration',
+              },
               { label: 'Awaiting Activation', value: 'awaiting_activation' },
               { label: 'Trial Active', value: 'trial' },
               { label: 'Active', value: 'active' },
@@ -443,7 +929,10 @@ export default function OrganizationsDirectoryPage() {
               { label: 'All Provisioning States', value: 'all' },
               { label: 'Not Started', value: 'not_started' },
               { label: 'Ready For Review', value: 'ready_for_review' },
-              { label: 'Simulated In Progress', value: 'simulated_in_progress' },
+              {
+                label: 'Simulated In Progress',
+                value: 'simulated_in_progress',
+              },
               { label: 'Simulated Complete', value: 'simulated_complete' },
               { label: 'Simulated Failed', value: 'simulated_failed' },
               { label: 'Needs Attention', value: 'needs_attention' },
@@ -468,7 +957,6 @@ export default function OrganizationsDirectoryPage() {
         ]}
       />
 
-      {/* Data Table */}
       <DataTable
         columns={columns}
         data={filteredOrganizations}
@@ -478,7 +966,6 @@ export default function OrganizationsDirectoryPage() {
         emptyMessage="No school organizations matched your search criteria."
       />
 
-      {/* Consequential Action Confirmation Dialog */}
       {confirmTarget && (
         <ConfirmDialog
           isOpen={true}
@@ -490,20 +977,27 @@ export default function OrganizationsDirectoryPage() {
           title={`${confirmTarget.actionLabel} — ${confirmTarget.org.name}`}
           variant={confirmTarget.variant}
           confirmLabel={confirmTarget.actionLabel}
-          isConfirmDisabled={confirmTarget.newStatus === 'suspended' && suspensionReason.trim().length < 5}
+          isConfirmDisabled={
+            confirmTarget.newStatus === 'suspended' &&
+            suspensionReason.trim().length < 5
+          }
           description={
             <div className="space-y-3">
               {confirmTarget.newStatus === 'suspended' ? (
                 <>
                   <p>
                     Are you sure you want to transition{' '}
-                    <strong className="text-foreground">{confirmTarget.org.name}</strong> to{' '}
-                    <strong className="text-rose-600">Suspended</strong> status? In production, this
-                    restricts portal login for teachers, students, and parents.
+                    <strong className="text-foreground">
+                      {confirmTarget.org.name}
+                    </strong>{' '}
+                    to <strong className="text-rose-600">Suspended</strong>{' '}
+                    status? In production, this restricts portal login for
+                    teachers, students, and parents.
                   </p>
                   <div className="space-y-1 text-left">
                     <label className="text-xs font-semibold text-foreground block">
-                      Mandatory Justification / Suspension Reason <span className="text-rose-500">*</span>
+                      Mandatory Justification / Suspension Reason{' '}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <textarea
                       value={suspensionReason}
@@ -512,21 +1006,33 @@ export default function OrganizationsDirectoryPage() {
                       rows={3}
                       className="w-full p-2.5 bg-background border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                     />
-                    {suspensionReason.trim().length > 0 && suspensionReason.trim().length < 5 && (
-                      <p className="text-[11px] text-rose-500">Reason must be at least 5 characters (currently {suspensionReason.trim().length}).</p>
-                    )}
+                    {suspensionReason.trim().length > 0 &&
+                      suspensionReason.trim().length < 5 && (
+                        <p className="text-[11px] text-rose-500">
+                          Reason must be at least 5 characters (currently{' '}
+                          {suspensionReason.trim().length}).
+                        </p>
+                      )}
                   </div>
                 </>
               ) : confirmTarget.org.status === 'registration_pending' ||
                 confirmTarget.org.status === 'awaiting_activation' ||
                 confirmTarget.org.status === 'pending' ? (
                 <p>
-                  Confirm activation for <strong className="text-foreground">{confirmTarget.org.name}</strong> ({confirmTarget.org.code}). This will transition the school to active status and authorize standard tenant operations.
+                  Confirm activation for{' '}
+                  <strong className="text-foreground">
+                    {confirmTarget.org.name}
+                  </strong>{' '}
+                  ({confirmTarget.org.code}). This will transition the school to
+                  active status and authorize standard tenant operations.
                 </p>
               ) : (
                 <p>
                   Are you sure you want to restore active service for{' '}
-                  <strong className="text-foreground">{confirmTarget.org.name}</strong>?
+                  <strong className="text-foreground">
+                    {confirmTarget.org.name}
+                  </strong>
+                  ?
                 </p>
               )}
             </div>
@@ -536,4 +1042,11 @@ export default function OrganizationsDirectoryPage() {
       )}
     </div>
   );
+}
+
+export default function OrganizationsDirectoryPage() {
+  if (getPlatformDataSourceMode() !== 'api') {
+    return <OrganizationsDirectoryMockView />;
+  }
+  return <OrganizationsDirectoryLiveView />;
 }

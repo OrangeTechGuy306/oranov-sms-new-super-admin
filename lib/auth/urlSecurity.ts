@@ -75,13 +75,15 @@ export function getSafePlatformReturnUrl(
       return fallback;
     }
 
-    // Never bounce back onto guest-only auth screens
+    // Never bounce back onto guest-only auth or restricted setup screens
     if (
       parsed.pathname === '/login' ||
       parsed.pathname === '/2fa' ||
       parsed.pathname === '/forgot-password' ||
       parsed.pathname === '/reset-password' ||
-      parsed.pathname === '/accept-invitation'
+      parsed.pathname === '/accept-invitation' ||
+      parsed.pathname === '/change-password' ||
+      parsed.pathname === '/mfa-enroll'
     ) {
       return fallback;
     }

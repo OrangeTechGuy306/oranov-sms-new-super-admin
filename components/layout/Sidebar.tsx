@@ -41,6 +41,7 @@ import {
   Database,
   CheckSquare,
   AlertOctagon,
+  MonitorSmartphone,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -186,6 +187,11 @@ export function Sidebar({ isCollapsed, onToggleCollapse, onCloseMobile }: Sideba
           icon: Database,
           badge: metrics.openPrivacyRequestsCount > 0 ? metrics.openPrivacyRequestsCount : undefined,
           badgeVariant: metrics.overduePrivacyRequestsCount > 0 ? 'warning' : 'default',
+        },
+        {
+          label: 'Active Sessions',
+          href: '/security/sessions',
+          icon: MonitorSmartphone,
         },
       ],
     },

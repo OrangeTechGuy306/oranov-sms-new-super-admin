@@ -10,6 +10,7 @@ import {
 } from '@/lib/operations/queues';
 import { SubscriptionPlan } from '@/lib/types/subscriptions';
 import { Badge } from '@/components/ui/Badge';
+import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { formatDate } from '@/lib/utils/formatters';
 import {
   Search,
@@ -28,11 +29,24 @@ import {
   LifeBuoy,
   CheckSquare,
   SlidersHorizontal,
+  AlertTriangle,
+  Lock,
+  RefreshCw,
 } from 'lucide-react';
+
+export interface OperationalQueueStatusInfo {
+  status: 'loading' | 'ready' | 'forbidden' | 'error';
+  message?: string;
+  truncated?: boolean;
+  sourceNote?: string;
+  onRetry?: () => void;
+}
 
 interface PlatformOperationsQueuesProps {
   queues: Record<OperationalQueueId, OperationalQueueItem[]>;
-  plans: SubscriptionPlan[];
+  plans: Array<Pick<SubscriptionPlan, 'id' | 'name'>>;
+  mode?: 'live' | 'mock';
+  queueStatusMap?: Partial<Record<OperationalQueueId, OperationalQueueStatusInfo>>;
 }
 
 const QUEUE_META: Array<{
@@ -103,7 +117,12 @@ const QUEUE_META: Array<{
   },
 ];
 
-export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQueuesProps) {
+export function PlatformOperationsQueues({
+  queues,
+  plans,
+  mode = 'mock',
+  queueStatusMap,
+}: PlatformOperationsQueuesProps) {
   const auth = useOptionalPlatformAuth();
   const visibleQueues = useMemo(() => {
     if (!auth) return QUEUE_META;
@@ -114,9 +133,9 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
         case 'administrative_approvals':
           return auth.can('operations.approvals.read');
         case 'subscription_exceptions':
-          return auth.can('billing.subscriptions.read') || auth.can('operations.exceptions.read');
+          return auth.can('billing.subscriptions.read');
         case 'provisioning_exceptions':
-          return auth.can('operations.exceptions.read') || auth.can('tenants.readiness.evaluate');
+          return auth.can('operations.exceptions.read');
         default:
           return auth.can('organizations.read');
       }
@@ -134,6 +153,7 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
     ? selectedQueue
     : visibleQueues[0]?.id || 'awaiting_activation';
   const activeMeta = visibleQueues.find((q) => q.id === effectiveQueue) || visibleQueues[0] || QUEUE_META[0];
+  const activeStatus = queueStatusMap?.[effectiveQueue];
   const rawItems = visibleQueues.length > 0 ? queues[effectiveQueue] || [] : [];
 
   const result = useMemo(
@@ -172,16 +192,39 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
             Independent queues separated cleanly across lifecycle, provisioning, subscription, support, and governance approval states.
           </p>
         </div>
-        <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
-          Frontend Mock Workbench
+        <span
+          className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+            mode === 'live'
+              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
+              : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+          }`}
+        >
+          {mode === 'live' ? 'Live Backend Queues' : 'Frontend Mock Workbench'}
         </span>
       </div>
 
+      {visibleQueues.length === 0 ? (
+        <div className="py-10 text-center text-xs text-muted-foreground space-y-1.5 border border-dashed border-border rounded-lg">
+          <Lock className="w-6 h-6 mx-auto text-muted-foreground/60" />
+          <p className="font-medium text-foreground">No operational queues permitted for your role</p>
+          <p>Queue access is enforced server-side according to your platform RBAC permissions.</p>
+        </div>
+      ) : (
+        <>
       {/* Queue Tabs */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         {visibleQueues.map((q) => {
           const Icon = q.icon;
+          const qStatus = queueStatusMap?.[q.id]?.status;
           const count = (queues[q.id] || []).length;
+          const countLabel =
+            qStatus === 'loading'
+              ? '…'
+              : qStatus === 'error' || qStatus === 'forbidden'
+              ? '—'
+              : queueStatusMap?.[q.id]?.truncated
+              ? `${count}+`
+              : count;
           const isSelected = q.id === effectiveQueue;
           return (
             <button
@@ -200,14 +243,14 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
               </span>
               <span
                 className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                  count > 0
+                  typeof countLabel === 'number' && count > 0
                     ? isSelected
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-foreground'
                     : 'bg-muted/50 text-muted-foreground'
                 }`}
               >
-                {count}
+                {countLabel}
               </span>
             </button>
           );
@@ -280,15 +323,56 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
       </div>
 
       {/* Queue Header Info */}
-      <div className="flex items-center justify-between text-xs text-muted-foreground bg-muted/30 px-3 py-2 rounded-lg border border-border/50">
-        <span>{activeMeta.description}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-muted/30 px-3 py-2 rounded-lg border border-border/50">
+        <span>
+          {activeMeta.description}
+          {activeStatus?.truncated && ' Showing latest loaded page; open the module page for complete results.'}
+        </span>
         <span className="font-mono font-medium text-foreground">
-          Showing {result.items.length} of {result.totalItems} item(s)
+          {activeStatus?.status === 'loading'
+            ? 'Loading…'
+            : activeStatus?.status === 'error' || activeStatus?.status === 'forbidden'
+            ? 'Unavailable'
+            : `Showing ${result.items.length} of ${result.totalItems} item(s)`}
         </span>
       </div>
 
+      {activeStatus?.sourceNote && activeStatus.status === 'ready' && (
+        <div className="px-3 py-2 rounded-lg border border-amber-200/70 bg-amber-50/60 dark:bg-amber-950/30 dark:border-amber-900/60 text-[11px] text-amber-800 dark:text-amber-200">
+          {activeStatus.sourceNote}
+        </div>
+      )}
+
       {/* Queue List */}
-      {result.items.length === 0 ? (
+      {activeStatus?.status === 'loading' ? (
+        <div className="space-y-2 border border-border rounded-lg p-4">
+          <LoadingSkeleton className="h-12 w-full" />
+          <LoadingSkeleton className="h-12 w-full" />
+          <LoadingSkeleton className="h-12 w-full" />
+        </div>
+      ) : activeStatus?.status === 'forbidden' ? (
+        <div className="py-10 text-center text-xs text-muted-foreground space-y-1.5 border border-dashed border-border rounded-lg">
+          <Lock className="w-6 h-6 mx-auto text-muted-foreground/60" />
+          <p className="font-medium text-foreground">Queue access restricted</p>
+          <p>{activeStatus.message || 'Your platform role does not have permission to view this queue.'}</p>
+        </div>
+      ) : activeStatus?.status === 'error' ? (
+        <div className="py-10 text-center text-xs text-muted-foreground space-y-2 border border-dashed border-rose-300/70 dark:border-rose-900/60 rounded-lg bg-rose-50/30 dark:bg-rose-950/20">
+          <AlertTriangle className="w-6 h-6 mx-auto text-rose-500" />
+          <p className="font-medium text-foreground">Unable to load this queue</p>
+          <p>{activeStatus.message || 'Please retry loading operational data.'}</p>
+          {activeStatus.onRetry && (
+            <button
+              type="button"
+              onClick={activeStatus.onRetry}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-foreground font-semibold hover:bg-muted transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : result.items.length === 0 ? (
         <div className="py-10 text-center text-xs text-muted-foreground space-y-1.5 border border-dashed border-border rounded-lg">
           <Inbox className="w-6 h-6 mx-auto text-muted-foreground/60" />
           <p className="font-medium text-foreground">No items match this queue view</p>
@@ -342,7 +426,10 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
       )}
 
       {/* Pagination */}
-      {result.totalPages > 1 && (
+      {activeStatus?.status !== 'loading' &&
+        activeStatus?.status !== 'error' &&
+        activeStatus?.status !== 'forbidden' &&
+        result.totalPages > 1 && (
         <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
           <span>
             Page {result.page} of {result.totalPages}
@@ -368,6 +455,8 @@ export function PlatformOperationsQueues({ queues, plans }: PlatformOperationsQu
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

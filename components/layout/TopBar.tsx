@@ -19,6 +19,7 @@ import {
   Search,
   ChevronRight,
   ShieldAlert,
+  MonitorSmartphone,
   User,
   LogOut,
   Building2,
@@ -57,6 +58,7 @@ const PLATFORM_MODULES = [
   { label: 'APIs, Webhooks & Integrations', href: '/integrations', category: 'Operations & Maintenance' },
   { label: 'Feature Availability & Entitlements', href: '/features', category: 'Platform Configuration' },
   { label: 'Platform Settings & Feature Flags', href: '/settings', category: 'Platform Configuration' },
+  { label: 'Active Sessions & Security', href: '/security/sessions', category: 'Account Security' },
 ];
 
 export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps) {
@@ -105,8 +107,10 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
 
   const handleLogout = async () => {
     setUserMenuOpen(false);
-    await logout();
-    router.replace('/login');
+    const result = await logout();
+    router.replace(
+      result.backendRevoked ? '/login?reason=logout' : '/login?reason=logout_unconfirmed'
+    );
   };
 
   // Build breadcrumbs from pathname with complete module & parameter mappings
@@ -114,6 +118,13 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
     const parts = pathname.split('/').filter(Boolean);
     if (parts.length === 0) {
       return [{ label: 'Platform Overview', href: '/' }];
+    }
+
+    if (pathname === '/security/sessions') {
+      return [
+        { label: 'Overview', href: '/' },
+        { label: 'Active Sessions & Security', href: '/security/sessions' },
+      ];
     }
 
     const breadcrumbs = [{ label: 'Overview', href: '/' }];
@@ -428,6 +439,15 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
                       Security & Settings
                     </Link>
                   )}
+
+                  <Link
+                    href="/security/sessions"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex items-center gap-2 p-2 rounded-lg hover:bg-muted text-foreground transition-colors"
+                  >
+                    <MonitorSmartphone className="w-4 h-4 text-muted-foreground" />
+                    Active Sessions
+                  </Link>
 
                   {process.env.NODE_ENV !== 'production' && devControlsEnabled && (
                     <button

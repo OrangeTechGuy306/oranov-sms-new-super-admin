@@ -23,11 +23,15 @@ import {
   type CanonicalPlanDefinition,
   type CanonicalSchoolType,
   type ImplementationMaturity,
-} from "../lib/modules/canonical-contract";
+} from "../../packages/contracts/src/canonical/canonical-contract";
 import type { CategoryMeta, MacroCategory } from "../lib/modules/types";
 
 const DASHBOARD_ROOT = path.resolve(__dirname, "..");
 const FRONTEND_ROOT = path.resolve(DASHBOARD_ROOT, "../frontend");
+const CONTRACTS_CANONICAL_DIR = path.resolve(
+  DASHBOARD_ROOT,
+  "../packages/contracts/src/canonical"
+);
 const SNAPSHOT_FILENAME = "canonical-registry-snapshot.ts";
 
 const ALL_SCHOOL_TYPES: CanonicalSchoolType[] = [
@@ -1727,39 +1731,80 @@ function main() {
 
   const dashOutDir = path.join(DASHBOARD_ROOT, "lib/modules");
   const frontOutDir = path.join(FRONTEND_ROOT, "lib/modules");
-  fs.mkdirSync(dashOutDir, { recursive: true });
-  fs.mkdirSync(frontOutDir, { recursive: true });
-
-  fs.writeFileSync(path.join(dashOutDir, SNAPSHOT_FILENAME), snapshotCode, "utf-8");
-  fs.writeFileSync(path.join(frontOutDir, SNAPSHOT_FILENAME), snapshotCode, "utf-8");
-
-  // Sync canonical-contract.ts and canonical-entitlements.ts from dashboard -> frontend
-  for (const sharedFile of ["canonical-contract.ts", "canonical-entitlements.ts"]) {
-    const src = path.join(dashOutDir, sharedFile);
-    const dest = path.join(frontOutDir, sharedFile);
-    fs.copyFileSync(src, dest);
-  }
-
-  // Sync canonical P0-5 lifecycle & onboarding models from dashboard -> frontend
   const dashLifecycleDir = path.join(DASHBOARD_ROOT, "lib/lifecycle");
   const frontLifecycleDir = path.join(FRONTEND_ROOT, "lib/lifecycle");
-  fs.mkdirSync(frontLifecycleDir, { recursive: true });
-  for (const sharedFile of ["canonical-lifecycle.ts", "canonical-onboarding.ts"]) {
-    const src = path.join(dashLifecycleDir, sharedFile);
-    const dest = path.join(frontLifecycleDir, sharedFile);
-    if (fs.existsSync(src)) {
-      fs.copyFileSync(src, dest);
-    }
-  }
-
-  // Sync canonical P0-6 operations contracts from dashboard -> frontend
   const dashOpsDir = path.join(DASHBOARD_ROOT, "lib/operations");
   const frontOpsDir = path.join(FRONTEND_ROOT, "lib/operations");
-  fs.mkdirSync(frontOpsDir, { recursive: true });
-  const opsSrc = path.join(dashOpsDir, "canonical-operations.ts");
-  const opsDest = path.join(frontOpsDir, "canonical-operations.ts");
-  if (fs.existsSync(opsSrc)) {
-    fs.copyFileSync(opsSrc, opsDest);
+
+  for (const dir of [
+    CONTRACTS_CANONICAL_DIR,
+    dashOutDir,
+    frontOutDir,
+    dashLifecycleDir,
+    frontLifecycleDir,
+    dashOpsDir,
+    frontOpsDir,
+  ]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  // Write the authoritative generated snapshot once inside @sms/contracts.
+  fs.writeFileSync(
+    path.join(CONTRACTS_CANONICAL_DIR, SNAPSHOT_FILENAME),
+    snapshotCode,
+    "utf-8"
+  );
+
+  // Sync identical thin re-export shims into dashboard/ and frontend/ with zero duplicated logic.
+  const shimSpecs: Array<{
+    subpath: string;
+    dashPath: string;
+    frontPath: string;
+  }> = [
+    {
+      subpath: "@sms/contracts/canonical-contract",
+      dashPath: path.join(dashOutDir, "canonical-contract.ts"),
+      frontPath: path.join(frontOutDir, "canonical-contract.ts"),
+    },
+    {
+      subpath: "@sms/contracts/canonical-entitlements",
+      dashPath: path.join(dashOutDir, "canonical-entitlements.ts"),
+      frontPath: path.join(frontOutDir, "canonical-entitlements.ts"),
+    },
+    {
+      subpath: "@sms/contracts/canonical-registry-snapshot",
+      dashPath: path.join(dashOutDir, SNAPSHOT_FILENAME),
+      frontPath: path.join(frontOutDir, SNAPSHOT_FILENAME),
+    },
+    {
+      subpath: "@sms/contracts/canonical-lifecycle",
+      dashPath: path.join(dashLifecycleDir, "canonical-lifecycle.ts"),
+      frontPath: path.join(frontLifecycleDir, "canonical-lifecycle.ts"),
+    },
+    {
+      subpath: "@sms/contracts/canonical-onboarding",
+      dashPath: path.join(dashLifecycleDir, "canonical-onboarding.ts"),
+      frontPath: path.join(frontLifecycleDir, "canonical-onboarding.ts"),
+    },
+    {
+      subpath: "@sms/contracts/canonical-operations",
+      dashPath: path.join(dashOpsDir, "canonical-operations.ts"),
+      frontPath: path.join(frontOpsDir, "canonical-operations.ts"),
+    },
+  ];
+
+  for (const spec of shimSpecs) {
+    const shimCode = [
+      "/**",
+      ` * Canonical Shared Contract Re-export Shim (${spec.subpath})`,
+      ` * Authoritative source: packages/contracts/src/canonical/`,
+      " * Auto-synchronized by dashboard/scripts/build-registry.ts — do not edit independently.",
+      " */",
+      `export * from "${spec.subpath}";`,
+      "",
+    ].join("\n");
+    fs.writeFileSync(spec.dashPath, shimCode, "utf-8");
+    fs.writeFileSync(spec.frontPath, shimCode, "utf-8");
   }
 
   console.log(

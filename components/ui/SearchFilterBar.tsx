@@ -21,8 +21,10 @@ export interface SearchFilterBarProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   searchPlaceholder?: string;
+  searchMaxLength?: number;
   filters?: FilterSelect[];
   onReset?: () => void;
+  hasActiveFilters?: boolean;
   resultCount?: number;
   className?: string;
   actions?: React.ReactNode;
@@ -32,13 +34,17 @@ export function SearchFilterBar({
   searchQuery,
   onSearchChange,
   searchPlaceholder = 'Search records...',
+  searchMaxLength,
   filters = [],
   onReset,
+  hasActiveFilters: hasActiveFiltersProp,
   resultCount,
   className,
   actions,
 }: SearchFilterBarProps) {
-  const hasActiveFilters = searchQuery.trim() !== '' || filters.some((f) => f.value !== '' && f.value !== 'all');
+  const hasActiveFilters =
+    hasActiveFiltersProp ??
+    (searchQuery.trim() !== '' || filters.some((f) => f.value !== '' && f.value !== 'all'));
 
   return (
     <div className={cn('space-y-3', className)}>
@@ -50,6 +56,7 @@ export function SearchFilterBar({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
+            maxLength={searchMaxLength}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
             className="w-full pl-9 pr-8 py-2 bg-card text-foreground text-sm rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all placeholder:text-muted-foreground/70"

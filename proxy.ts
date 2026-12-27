@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import {
   PLATFORM_GUEST_ONLY_PATHS,
   PLATFORM_PUBLIC_AUTH_PATHS,
+  isPlatformRestrictedSetupPath,
 } from '@/lib/auth/platformAuthConfig';
 import { getSafePlatformReturnUrl } from '@/lib/auth/urlSecurity';
 
@@ -10,24 +11,24 @@ import { getSafePlatformReturnUrl } from '@/lib/auth/urlSecurity';
  * Determines whether the incoming Super Admin console request carries a session hint.
  *
  * SECURITY NOTICE:
- * - Production relies on a backend HttpOnly cookie (`sms_platform_session`).
- * - Client-writable `sms_platform_session_active` is valid ONLY in dev simulation mode
- *   when `NEXT_PUBLIC_USE_MOCK_AUTH === 'true'` and serves solely as an SSR navigation hint.
+ * - Backend HttpOnly cookie (`sms_platform_session`) is set for the access token TTL (`path=/`).
+ * - Backend also sets non-HttpOnly hint cookie (`sms_platform_session_active=true`) for the
+ *   refresh token TTL (`path=/`) because the HttpOnly refresh cookie (`sms_platform_refresh`)
+ *   is restricted to `path=/api/platform/v1/auth` and is not sent on page navigations.
+ * - Neither cookie is treated as proof of authentication: `PlatformProtectedRoute` fails closed
+ *   until the backend verifies `/api/platform/v1/auth/session` (or `/auth/refresh`).
  */
-function hasPlatformSessionHint(request: NextRequest): boolean {
+function hasPlatformAccessCookie(request: NextRequest): boolean {
   const backendSessionCookie = request.cookies.get('sms_platform_session')?.value;
-  if (backendSessionCookie && backendSessionCookie.trim().length > 0) {
+  return Boolean(backendSessionCookie && backendSessionCookie.trim().length > 0);
+}
+
+function hasPlatformSessionHint(request: NextRequest): boolean {
+  if (hasPlatformAccessCookie(request)) {
     return true;
   }
 
-  if (
-    process.env.NODE_ENV !== 'production' &&
-    process.env.NEXT_PUBLIC_USE_MOCK_AUTH === 'true'
-  ) {
-    return request.cookies.get('sms_platform_session_active')?.value === 'true';
-  }
-
-  return false;
+  return request.cookies.get('sms_platform_session_active')?.value === 'true';
 }
 
 export function proxy(request: NextRequest) {
@@ -42,17 +43,24 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const isAuthenticated = hasPlatformSessionHint(request);
+  const hasAccessCookie = hasPlatformAccessCookie(request);
+  const hasSessionHint = hasPlatformSessionHint(request);
   const isPublicPath = PLATFORM_PUBLIC_AUTH_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
+  const isRestrictedSetupPath = isPlatformRestrictedSetupPath(pathname);
   const isGuestOnlyPath = PLATFORM_GUEST_ONLY_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
 
-  // 1. Fail closed on protected console routes
-  if (!isAuthenticated && !isPublicPath) {
+  // 1. Fail closed on protected console routes and restricted setup routes when neither
+  // access cookie nor refresh-window hint exists.
+  if (!hasSessionHint && (!isPublicPath || isRestrictedSetupPath)) {
     const loginUrl = new URL('/login', request.url);
+    if (isRestrictedSetupPath) {
+      loginUrl.searchParams.set('reason', 'unauthenticated');
+      return NextResponse.redirect(loginUrl);
+    }
     const fullTarget = pathname + search;
     if (fullTarget && fullTarget !== '/') {
       const safeReturn = getSafePlatformReturnUrl(fullTarget, '');
@@ -63,13 +71,30 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // 2. Avoid leaving already-signed-in operators on guest auth routes (unless explicitly handling expired/unauth reason)
+  // 2. Avoid leaving operators who have an active access cookie on guest auth routes
+  // (unless explicitly handling expired, unauthenticated, logout, or restricted states).
+  // Do NOT redirect away solely on the non-HttpOnly hint cookie to prevent redirect bounces
+  // when an access cookie expired or the hint is stale.
   const reason = searchParams.get('reason');
+  const allowGuestRoute =
+    reason === 'expired' ||
+    reason === 'unauthenticated' ||
+    reason === 'logout' ||
+    reason === 'logout_unconfirmed' ||
+    reason === 'password_reset' ||
+    reason === 'invitation_accepted' ||
+    reason === 'invitation_mfa_required' ||
+    reason === 'password_change_required' ||
+    reason === 'mfa_enrollment_required';
+
   if (
-    isAuthenticated &&
+    hasAccessCookie &&
     isGuestOnlyPath &&
-    reason !== 'expired' &&
-    reason !== 'unauthenticated'
+    !allowGuestRoute &&
+    pathname !== '/2fa' &&
+    pathname !== '/forgot-password' &&
+    pathname !== '/reset-password' &&
+    pathname !== '/accept-invitation'
   ) {
     const safeReturn = getSafePlatformReturnUrl(
       searchParams.get('returnUrl'),

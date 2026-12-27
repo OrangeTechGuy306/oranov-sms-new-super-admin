@@ -4,6 +4,8 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { OrganizationDetailsLiveView } from '@/components/organizations/OrganizationDetailsLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Tabs } from '@/components/ui/Tabs';
@@ -49,6 +51,21 @@ interface ClientProps {
 }
 
 export function OrganizationDetailsClient({ organizationId }: ClientProps) {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api'
+  ) {
+    return (
+      <OrganizationDetailsLiveView
+        key={organizationId}
+        organizationId={organizationId}
+      />
+    );
+  }
+  return <OrganizationDetailsMockView organizationId={organizationId} />;
+}
+
+function OrganizationDetailsMockView({ organizationId }: ClientProps) {
   const { can } = usePlatformAuth();
   const canManageLifecycle = can('organizations.lifecycle.manage');
   const canUpdateOrg = can('organizations.update');
