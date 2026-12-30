@@ -142,6 +142,12 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
       else if (part === 'plans') label = 'Plan Catalogue';
       else if (part === 'invoices') label = 'Invoices & Ledger';
       else if (part === 'payments') label = 'Payment Monitoring';
+      else if (part === 'webhooks') label = 'Billing Webhooks';
+      else if (part === 'reconciliation') label = 'Payment Reconciliation';
+      else if (part === 'refunds') label = 'Refunds Monitoring';
+      else if (part === 'adjustments') label = 'Billing Adjustments';
+      else if (part === 'credit-notes') label = 'Credit Notes Ledger';
+      else if (part === 'dunning') label = 'Dunning Monitoring';
       else if (part === 'renewals') label = 'Renewals & Trials';
       else if (part === 'analytics') label = cumulativeHref === '/analytics' ? 'Platform Analytics & BI' : 'Monetization Analytics';
       else if (part === 'discounts') label = 'Discount Policies';
@@ -153,7 +159,7 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
       else if (part === 'audit-logs') label = 'Audit Logs & Compliance';
       else if (part === 'system-health') label = 'System Health & Ops';
       else if (part === 'approvals') label = 'Administrative Approvals';
-      else if (part === 'exceptions') label = 'Operational Exceptions';
+      else if (part === 'exceptions') label = cumulativeHref === '/subscriptions/exceptions' ? 'Billing Exceptions' : 'Operational Exceptions';
       else if (part === 'communications') label = 'Communications & Delivery';
       else if (part === 'support') label = 'Support Desk & Tenant Success';
       else if (part === 'settings') label = 'Platform Settings';

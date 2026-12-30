@@ -2,6 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { PlanDetailLiveView } from '@/components/billing/PlanDetailLiveView';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { useOptionalPlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -43,6 +45,16 @@ const SCHOOL_TYPES: Array<{ id: CanonicalSchoolType; label: string }> = [
 ];
 
 export function PlanDetailClient({ planId }: PlanDetailClientProps) {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <PlanDetailMockClient planId={planId} />;
+  }
+  return <PlanDetailLiveView planId={planId} />;
+}
+
+function PlanDetailMockClient({ planId }: PlanDetailClientProps) {
   const auth = useOptionalPlatformAuth();
   const canManagePlans = auth ? auth.can('billing.subscriptions.manage') : true;
   const { plans, organizations, modules, updatePlan } = usePlatformStore();

@@ -4,6 +4,8 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { InvoicesLedgerLiveView } from '@/components/billing/InvoicesLedgerLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
 import { Badge } from '@/components/ui/Badge';
@@ -27,6 +29,16 @@ import {
 } from 'lucide-react';
 
 export default function InvoicesLedgerPage() {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api'
+  ) {
+    return <InvoicesLedgerLiveView />;
+  }
+  return <InvoicesLedgerMockView />;
+}
+
+function InvoicesLedgerMockView() {
   const { can } = usePlatformAuth();
   const canRecordPayment = can('billing.payments.manage');
   const canManageInvoices = can('billing.invoices.manage');

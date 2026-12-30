@@ -17,7 +17,11 @@ import {
   type OperationalQueueStatusInfo,
 } from '@/components/operations/PlatformOperationsQueues';
 import { CANONICAL_TENANT_LIFECYCLE_STATUSES } from '@/lib/lifecycle/canonical-lifecycle';
-import { formatMinorCurrency } from '@/lib/overview/platformOverviewMapper';
+import { BillingOverviewLiveSection } from '@/components/billing/BillingOverviewLiveSection';
+import {
+  formatBillingAmount,
+  mapBillingOverviewViewModel,
+} from '@/lib/billing/billingMapper';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
 import type { OperationalQueueId } from '@/lib/operations/queues';
 import {
@@ -153,8 +157,14 @@ function PlatformOverviewLiveView() {
     refresh,
   ]);
 
-  const financial = overview.data?.financialSummary ?? null;
-  const overviewCurrency = financial?.currency || 'NGN';
+  const billingOverviewModel = useMemo(
+    () => (overview.data ? mapBillingOverviewViewModel(overview.data) : null),
+    [overview.data]
+  );
+  const singleCurrencyCard =
+    billingOverviewModel?.currencyMode === 'single_currency'
+      ? billingOverviewModel.currencyCards[0]
+      : null;
   const totalPlanOrgs =
     counts.totalOrganizations !== null && counts.totalOrganizations > 0
       ? counts.totalOrganizations
@@ -363,21 +373,27 @@ function PlatformOverviewLiveView() {
 
           {canReadBilling ? (
             <StatCard
-              title={`Projected Monthly MRR (${overviewCurrency})`}
+              title={
+                singleCurrencyCard
+                  ? `Projected Monthly MRR (${singleCurrencyCard.currency})`
+                  : billingOverviewModel?.currencyMode === 'multi_currency'
+                  ? 'Billing Overview (Multi-Currency)'
+                  : 'Billing & Revenue Overview'
+              }
               value={
-                financial
-                  ? formatMinorCurrency(
-                      financial.projectedMrrMinor,
-                      overviewCurrency
-                    )
+                singleCurrencyCard
+                  ? singleCurrencyCard.projectedRecurring.mrr.formatted
+                  : billingOverviewModel?.currencyMode === 'multi_currency'
+                  ? `${billingOverviewModel.currencies.length} Currencies`
                   : '—'
               }
               subtitle={
-                financial
-                  ? `Collected: ${formatMinorCurrency(
-                      financial.actualCollectedRevenueMinor,
-                      overviewCurrency
-                    )} • ${counts.pastDueInvoicesCount ?? '—'} past-due • ${counts.failedPaymentsCount ?? '—'} failed`
+                singleCurrencyCard
+                  ? `Cash collected: ${singleCurrencyCard.collectedCash.grossSettled.formatted} • ${counts.pastDueInvoicesCount ?? '—'} past-due • ${counts.failedPaymentsCount ?? '—'} failed`
+                  : billingOverviewModel?.currencyMode === 'multi_currency'
+                  ? `${billingOverviewModel.currencies.join(', ')} isolated below • ${counts.pastDueInvoicesCount ?? '—'} past-due • ${counts.failedPaymentsCount ?? '—'} failed`
+                  : billingOverviewModel?.currencyMode === 'empty'
+                  ? `No currency records • ${counts.pastDueInvoicesCount ?? '—'} past-due • ${counts.failedPaymentsCount ?? '—'} failed`
                   : isPrimaryOverviewDenied
                   ? 'Requires platform.overview.read'
                   : 'Financial summary unavailable'
@@ -385,10 +401,17 @@ function PlatformOverviewLiveView() {
               icon={<CreditCard className="w-5 h-5" />}
               badge={{
                 label:
-                  counts.cancellationPendingOrganizations !== null
+                  singleCurrencyCard
+                    ? 'Projected — Not Cash'
+                    : billingOverviewModel?.currencyMode === 'multi_currency'
+                    ? 'Separated by Currency'
+                    : counts.cancellationPendingOrganizations !== null
                     ? `${counts.cancellationPendingOrganizations} Cancelling • ${counts.closedAndArchivedOrganizations ?? 0} Closed/Arch`
                     : `${formatCountLabel(counts.cancelledOrganizations)} Closed/Arch`,
-                variant: 'neutral',
+                variant:
+                  billingOverviewModel?.currencyMode === 'multi_currency'
+                    ? 'info'
+                    : 'neutral',
               }}
             />
           ) : (
@@ -420,10 +443,65 @@ function PlatformOverviewLiveView() {
         </div>
       )}
 
-      {canReadBilling && financial?.disclaimer && (
-        <p className="text-[11px] text-muted-foreground -mt-3 px-1">
-          Financial note: {financial.disclaimer}
-        </p>
+      {canReadBilling && (
+        <section
+          aria-label="Multi-currency billing overview"
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-foreground tracking-tight">
+                Multi-Currency Billing Overview
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Verified per-currency collections, invoices, balances, refunds, credit notes, and separately labeled recurring projections from GET /api/platform/v1/overview.
+              </p>
+            </div>
+            <Link
+              href="/subscriptions"
+              className="text-xs text-primary hover:underline font-semibold"
+            >
+              Open Subscriptions Hub →
+            </Link>
+          </div>
+          <BillingOverviewLiveSection
+            status={
+              !canReadOverview
+                ? 'forbidden'
+                : overview.status === 'idle' || overview.status === 'loading'
+                ? overview.status
+                : overview.status === 'forbidden'
+                ? 'forbidden'
+                : overview.status === 'error'
+                ? 'error'
+                : billingOverviewModel?.currencyMode === 'empty'
+                ? 'empty'
+                : 'success'
+            }
+            data={billingOverviewModel}
+            error={
+              overview.error
+                ? {
+                    ...overview.error,
+                    isNotFound: overview.error.statusCode === 404,
+                    isValidationError:
+                      overview.error.statusCode === 400 ||
+                      overview.error.statusCode === 422,
+                  }
+                : null
+            }
+            lastUpdatedAt={lastLoadedAt}
+            onRetry={refresh}
+          />
+          {singleCurrencyCard &&
+            billingOverviewModel?.hasNullLegacyScalars && (
+              <p className="text-[11px] text-muted-foreground px-1">
+                Legacy scalar note: unavailable scalar fields render as{' '}
+                {formatBillingAmount(null, singleCurrencyCard.currency)} rather
+                than zero.
+              </p>
+            )}
+        </section>
       )}
 
       {/* Granular 12-State Canonical Lifecycle Distribution Strip */}

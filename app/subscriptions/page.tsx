@@ -4,6 +4,8 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { SubscriptionsHubLiveView } from '@/components/billing/SubscriptionsHubLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
 import { Badge } from '@/components/ui/Badge';
@@ -29,6 +31,16 @@ import {
 } from 'lucide-react';
 
 export default function PlatformSubscriptionsPage() {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api'
+  ) {
+    return <SubscriptionsHubLiveView />;
+  }
+  return <PlatformSubscriptionsMockView />;
+}
+
+function PlatformSubscriptionsMockView() {
   const { can } = usePlatformAuth();
   const canManageSubscriptions = can('billing.subscriptions.manage');
   const canExportSubscriptions = can('platform.overview.export') || canManageSubscriptions;

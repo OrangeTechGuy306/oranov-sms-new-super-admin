@@ -162,6 +162,10 @@ export const platformQueryKeys = {
     all: ["platform", "plans"] as const,
     list: (params?: PlatformQueryParams) =>
       ["platform", "plans", "list", normalizeKeySuffix(params)] as const,
+    compare: () => ["platform", "plans", "compare"] as const,
+    versions: (planId: string) =>
+      ["platform", "plans", "versions", planId] as const,
+    addons: () => ["platform", "plans", "addons"] as const,
   },
   subscriptions: {
     all: ["platform", "subscriptions"] as const,
@@ -169,6 +173,69 @@ export const platformQueryKeys = {
       ["platform", "subscriptions", "list", normalizeKeySuffix(params)] as const,
     detail: (tenantId: string) =>
       ["platform", "subscriptions", "detail", tenantId] as const,
+    history: (tenantId: string) =>
+      ["platform", "subscriptions", "history", tenantId] as const,
+  },
+  billing: {
+    all: ["platform", "billing"] as const,
+    overview: () => ["platform", "billing", "overview"] as const,
+    analytics: (params?: PlatformQueryParams) =>
+      ["platform", "billing", "analytics", normalizeKeySuffix(params)] as const,
+    discounts: () => ["platform", "billing", "discounts"] as const,
+    catalog: {
+      all: ["platform", "billing", "catalog"] as const,
+      modules: () => ["platform", "billing", "catalog", "modules"] as const,
+      features: () => ["platform", "billing", "catalog", "features"] as const,
+    },
+    invoices: {
+      all: ["platform", "billing", "invoices"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "invoices", "list", normalizeKeySuffix(params)] as const,
+      detail: (invoiceId: string) =>
+        ["platform", "billing", "invoices", "detail", invoiceId] as const,
+    },
+    payments: {
+      all: ["platform", "billing", "payments"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "payments", "list", normalizeKeySuffix(params)] as const,
+      detail: (paymentId: string) =>
+        ["platform", "billing", "payments", "detail", paymentId] as const,
+    },
+    refunds: {
+      all: ["platform", "billing", "refunds"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "refunds", "list", normalizeKeySuffix(params)] as const,
+    },
+    adjustments: {
+      all: ["platform", "billing", "adjustments"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "adjustments", "list", normalizeKeySuffix(params)] as const,
+    },
+    creditNotes: {
+      all: ["platform", "billing", "creditNotes"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "creditNotes", "list", normalizeKeySuffix(params)] as const,
+    },
+    dunning: {
+      all: ["platform", "billing", "dunning"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "dunning", "list", normalizeKeySuffix(params)] as const,
+    },
+    webhooks: {
+      all: ["platform", "billing", "webhooks"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "webhooks", "list", normalizeKeySuffix(params)] as const,
+    },
+    reconciliation: {
+      all: ["platform", "billing", "reconciliation"] as const,
+      summary: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "reconciliation", "summary", normalizeKeySuffix(params)] as const,
+    },
+    exceptions: {
+      all: ["platform", "billing", "exceptions"] as const,
+      list: (params?: PlatformQueryParams) =>
+        ["platform", "billing", "exceptions", "list", normalizeKeySuffix(params)] as const,
+    },
   },
   users: {
     all: ["platform", "users"] as const,

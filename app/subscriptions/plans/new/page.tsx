@@ -3,8 +3,11 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { Lock } from 'lucide-react';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { AlertBanner } from '@/components/ui/AlertBanner';
 import { Badge } from '@/components/ui/Badge';
 import { SubscriptionNavTabs } from '@/components/monetization/SubscriptionNavTabs';
 import { MonetizationSimulationBanner } from '@/components/monetization/MonetizationSimulationBanner';
@@ -33,7 +36,7 @@ const SCHOOL_TYPES: Array<{ id: CanonicalSchoolType; label: string }> = [
   { id: 'international', label: 'International' },
 ];
 
-export default function CreatePlanPage() {
+function CreatePlanMockPage() {
   const router = useRouter();
   const { plans, modules, createPlan } = usePlatformStore();
 
@@ -778,4 +781,46 @@ export default function CreatePlanPage() {
       </form>
     </div>
   );
+}
+
+function CreatePlanReadOnlyUnavailable() {
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Create Subscription Plan Unavailable"
+        description="Plan creation is disabled in read-only billing mode."
+        backUrl="/subscriptions/plans"
+      />
+      <SubscriptionNavTabs />
+      <AlertBanner
+        variant="info"
+        title="Read-Only Mode — Plan Mutations Disabled"
+      >
+        <div className="flex items-start gap-2 text-xs">
+          <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-2">
+            <p>
+              Creating, editing, publishing, deleting, or modifying subscription plans and plan-feature associations is intentionally disabled in the current read-only Super Admin billing integration phase.
+            </p>
+            <Link
+              href="/subscriptions/plans"
+              className="inline-flex items-center px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold"
+            >
+              Return to Read-Only Plan Catalogue
+            </Link>
+          </div>
+        </div>
+      </AlertBanner>
+    </div>
+  );
+}
+
+export default function CreatePlanPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <CreatePlanMockPage />;
+  }
+  return <CreatePlanReadOnlyUnavailable />;
 }

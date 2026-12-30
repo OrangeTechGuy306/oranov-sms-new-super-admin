@@ -11,6 +11,7 @@ import {
   hasAnyPlatformPermission,
 } from '@/lib/iam/rbac';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
   LayoutDashboard,
@@ -42,6 +43,10 @@ import {
   CheckSquare,
   AlertOctagon,
   MonitorSmartphone,
+  Scale,
+  SlidersHorizontal,
+  FileMinus2,
+  Repeat,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -131,7 +136,10 @@ export function Sidebar({ isCollapsed, onToggleCollapse, onCloseMobile }: Sideba
           href: '/subscriptions',
           icon: CreditCard,
           exact: true,
-          badge: metrics.trialOrganizations > 0 ? `${metrics.trialOrganizations} trial` : undefined,
+          badge:
+            getPlatformDataSourceMode() !== 'api' && metrics.trialOrganizations > 0
+              ? `${metrics.trialOrganizations} trial`
+              : undefined,
           badgeVariant: 'warning',
         },
         {
@@ -148,6 +156,41 @@ export function Sidebar({ isCollapsed, onToggleCollapse, onCloseMobile }: Sideba
           label: 'Payment Monitoring',
           href: '/subscriptions/payments',
           icon: DollarSign,
+        },
+        {
+          label: 'Billing Webhooks',
+          href: '/subscriptions/webhooks',
+          icon: Webhook,
+        },
+        {
+          label: 'Reconciliation',
+          href: '/subscriptions/reconciliation',
+          icon: Scale,
+        },
+        {
+          label: 'Refunds',
+          href: '/subscriptions/refunds',
+          icon: RotateCcw,
+        },
+        {
+          label: 'Adjustments',
+          href: '/subscriptions/adjustments',
+          icon: SlidersHorizontal,
+        },
+        {
+          label: 'Credit Notes',
+          href: '/subscriptions/credit-notes',
+          icon: FileMinus2,
+        },
+        {
+          label: 'Dunning',
+          href: '/subscriptions/dunning',
+          icon: Repeat,
+        },
+        {
+          label: 'Billing Exceptions',
+          href: '/subscriptions/exceptions',
+          icon: AlertOctagon,
         },
         {
           label: 'Renewals & Trials',

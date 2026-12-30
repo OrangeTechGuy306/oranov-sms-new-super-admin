@@ -4,6 +4,8 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { SubscriptionDetailLiveView } from '@/components/billing/SubscriptionDetailLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -41,6 +43,21 @@ interface SubscriptionDetailClientProps {
 }
 
 export function SubscriptionDetailClient({ subscriptionId }: SubscriptionDetailClientProps) {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api'
+  ) {
+    return (
+      <SubscriptionDetailLiveView
+        key={subscriptionId}
+        subscriptionId={subscriptionId}
+      />
+    );
+  }
+  return <SubscriptionDetailMockView subscriptionId={subscriptionId} />;
+}
+
+function SubscriptionDetailMockView({ subscriptionId }: SubscriptionDetailClientProps) {
   const { can } = usePlatformAuth();
   const canManageSubscriptions = can('billing.subscriptions.manage');
   const canManagePayments = can('billing.payments.manage');

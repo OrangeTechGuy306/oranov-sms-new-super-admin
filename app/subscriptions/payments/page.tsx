@@ -4,6 +4,8 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { PaymentsMonitoringLiveView } from '@/components/billing/PaymentsMonitoringLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
 import { Badge } from '@/components/ui/Badge';
@@ -25,6 +27,16 @@ import {
 } from 'lucide-react';
 
 export default function PaymentsMonitoringPage() {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api'
+  ) {
+    return <PaymentsMonitoringLiveView />;
+  }
+  return <PaymentsMonitoringMockView />;
+}
+
+function PaymentsMonitoringMockView() {
   const { can } = usePlatformAuth();
   const canManagePayments = can('billing.payments.manage');
   const canExportPayments = can('platform.overview.export') || canManagePayments;

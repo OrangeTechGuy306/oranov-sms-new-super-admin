@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
+import { RenewalsMonitoringLiveView } from '@/components/billing/RenewalsMonitoringLiveView';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
@@ -25,7 +27,7 @@ import {
   Search,
 } from 'lucide-react';
 
-export default function RenewalsOversightPage() {
+function RenewalsOversightMockView() {
   const { subscriptions, organizations, plans } = usePlatformStore();
   const [activeTab, setActiveTab] = useState<'renewals' | 'trials' | 'grace' | 'cancellations'>('renewals');
   const [searchQuery, setSearchQuery] = useState('');
@@ -276,4 +278,14 @@ export default function RenewalsOversightPage() {
       </div>
     </div>
   );
+}
+
+export default function RenewalsOversightPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <RenewalsOversightMockView />;
+  }
+  return <RenewalsMonitoringLiveView />;
 }

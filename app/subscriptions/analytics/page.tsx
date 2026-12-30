@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { BillingAnalyticsLiveView } from '@/components/billing/BillingAnalyticsLiveView';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
@@ -21,7 +23,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 
-export default function MonetizationAnalyticsPage() {
+function MonetizationAnalyticsMockView() {
   const { subscriptions, plans, invoices, payments } = usePlatformStore();
 
   const analytics = useMemo(() => {
@@ -319,4 +321,14 @@ export default function MonetizationAnalyticsPage() {
       </div>
     </div>
   );
+}
+
+export default function MonetizationAnalyticsPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <MonetizationAnalyticsMockView />;
+  }
+  return <BillingAnalyticsLiveView />;
 }

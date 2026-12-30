@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
+import { PlanCatalogueLiveView } from '@/components/billing/PlanCatalogueLiveView';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -24,7 +26,7 @@ import {
   Filter,
 } from 'lucide-react';
 
-export default function PlanCataloguePage() {
+function PlanCatalogueMockView() {
   const { can } = usePlatformAuth();
   const canManagePlans = can('billing.subscriptions.manage');
   const canOnboardOrg = can('organizations.create');
@@ -305,4 +307,14 @@ export default function PlanCataloguePage() {
       )}
     </div>
   );
+}
+
+export default function PlanCataloguePage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <PlanCatalogueMockView />;
+  }
+  return <PlanCatalogueLiveView />;
 }

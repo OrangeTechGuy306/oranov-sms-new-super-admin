@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { billingOverviewResponseSchema } from "./billingContracts";
 import type { ApiErrorCode } from "./dataSource";
 import { PlatformApiError } from "./dataSource";
 
@@ -1742,44 +1743,7 @@ export type PlatformBillingInvoiceListItemDto = z.infer<
   typeof platformBillingInvoiceListItemSchema
 >;
 
-export const platformOverviewMetricsSchema = z.object({
-  asOf: isoDateOrDateTimeSchema,
-  tenants: z.object({
-    totalRegistered: z.number().int().min(0),
-    active: z.number().int().min(0),
-    trial: z.number().int().min(0),
-    suspended: z.number().int().min(0),
-    cancelled: z.number().int().min(0),
-    pendingOnboarding: z.number().int().min(0),
-  }),
-  subscriptionDistribution: z.array(
-    z.object({
-      planId: z.string().trim().min(1),
-      status: z.string().trim().min(1),
-      count: z.number().int().min(0),
-    })
-  ),
-  financialSummary: z.object({
-    currency: z.string().trim().min(3),
-    actualCollectedRevenueMinor: z.number(),
-    totalInvoicedMinor: z.number(),
-    outstandingBalanceMinor: z.number(),
-    overdueBalanceMinor: z.number(),
-    totalRefundedMinor: z.number(),
-    totalCreditNotesMinor: z.number(),
-    projectedMrrMinor: z.number(),
-    projectedArrMinor: z.number(),
-    disclaimer: z.string(),
-  }),
-  invoicesBreakdown: z.object({
-    paidCount: z.number().int().min(0),
-    openCount: z.number().int().min(0),
-    pastDueCount: z.number().int().min(0),
-    voidCount: z.number().int().min(0),
-  }),
-  failedPaymentsCount: z.number().int().min(0),
-  activeAddonsCount: z.number().int().min(0),
-});
+export const platformOverviewMetricsSchema = billingOverviewResponseSchema;
 
 export type PlatformOverviewMetricsDto = z.infer<
   typeof platformOverviewMetricsSchema

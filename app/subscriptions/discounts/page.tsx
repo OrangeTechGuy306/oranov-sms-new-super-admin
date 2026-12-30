@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import { DiscountsLiveView } from '@/components/billing/DiscountsLiveView';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -21,7 +23,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
-export default function DiscountPoliciesPage() {
+function DiscountPoliciesMockView() {
   const { can } = usePlatformAuth();
   const canManageDiscounts = can('billing.discounts.manage');
   const { discounts, plans, createDiscount, toggleDiscount } = usePlatformStore();
@@ -417,4 +419,14 @@ export default function DiscountPoliciesPage() {
       )}
     </div>
   );
+}
+
+export default function DiscountPoliciesPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <DiscountPoliciesMockView />;
+  }
+  return <DiscountsLiveView />;
 }

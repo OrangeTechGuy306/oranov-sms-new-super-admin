@@ -160,7 +160,7 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
     pattern: '/organizations/[organizationId]/subscription',
     label: 'Organization Subscription & Billing',
-    anyPermissions: ['billing.subscriptions.read', 'billing.subscriptions.manage'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/organizations/[organizationId]',
@@ -195,27 +195,62 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
     pattern: '/subscriptions/plans/[planId]',
     label: 'Subscription Plan Detail',
-    anyPermissions: ['billing.subscriptions.read', 'billing.subscriptions.manage'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/subscriptions/plans',
     label: 'Plan Catalogue',
-    anyPermissions: ['billing.subscriptions.read', 'billing.subscriptions.manage'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/subscriptions/invoices',
     label: 'Invoices & Ledger',
-    anyPermissions: ['billing.invoices.manage', 'billing.subscriptions.read'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/subscriptions/payments',
     label: 'Payment Monitoring',
-    anyPermissions: ['billing.payments.manage', 'billing.subscriptions.manage'],
+    requiredPermissions: ['billing.subscriptions.read', 'billing.payments.manage'],
+  },
+  {
+    pattern: '/subscriptions/webhooks',
+    label: 'Billing Webhooks',
+    anyPermissions: ['billing.subscriptions.read'],
+  },
+  {
+    pattern: '/subscriptions/reconciliation',
+    label: 'Payment Reconciliation',
+    anyPermissions: ['billing.subscriptions.read'],
+  },
+  {
+    pattern: '/subscriptions/refunds',
+    label: 'Refunds Monitoring',
+    anyPermissions: ['billing.subscriptions.read'],
+  },
+  {
+    pattern: '/subscriptions/adjustments',
+    label: 'Billing Adjustments',
+    anyPermissions: ['billing.subscriptions.read'],
+  },
+  {
+    pattern: '/subscriptions/credit-notes',
+    label: 'Credit Notes Ledger',
+    anyPermissions: ['billing.subscriptions.read'],
+  },
+  {
+    pattern: '/subscriptions/dunning',
+    label: 'Dunning Monitoring',
+    anyPermissions: ['billing.subscriptions.read'],
+  },
+  {
+    pattern: '/subscriptions/exceptions',
+    label: 'Billing Exceptions',
+    anyPermissions: ['operations.exceptions.read'],
   },
   {
     pattern: '/subscriptions/renewals',
     label: 'Renewals & Trials',
-    anyPermissions: ['billing.subscriptions.read', 'billing.subscriptions.manage'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/subscriptions/analytics',
@@ -230,12 +265,12 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
     pattern: '/subscriptions/[subscriptionId]',
     label: 'Subscription Detail',
-    anyPermissions: ['billing.subscriptions.read', 'billing.subscriptions.manage'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/subscriptions',
     label: 'Subscriptions Hub',
-    anyPermissions: ['billing.subscriptions.read', 'billing.subscriptions.manage'],
+    anyPermissions: ['billing.subscriptions.read'],
   },
   {
     pattern: '/platform-users',

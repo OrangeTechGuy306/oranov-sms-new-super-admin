@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
+import { OrganizationSubscriptionLiveView } from '@/components/billing/OrganizationSubscriptionLiveView';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -22,6 +24,18 @@ interface ClientProps {
 }
 
 export function OrganizationSubscriptionClient({ organizationId }: ClientProps) {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return (
+      <OrganizationSubscriptionMockClient organizationId={organizationId} />
+    );
+  }
+  return <OrganizationSubscriptionLiveView organizationId={organizationId} />;
+}
+
+function OrganizationSubscriptionMockClient({ organizationId }: ClientProps) {
   const { can } = usePlatformAuth();
   const canManageSubscriptions = can('billing.subscriptions.manage');
   const canRecordPayment = can('billing.payments.manage');
