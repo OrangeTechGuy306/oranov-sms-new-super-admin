@@ -76,27 +76,40 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
     });
   });
 
-  describe('2. Role-to-Route & Role-to-Action Matrix Across All 7 Platform Roles', () => {
-    it('grants super_admin full access across all registered console routes', () => {
+  describe('2. Role-to-Route & Role-to-Action Matrix Across All 9 Canonical Platform Roles', () => {
+    it('grants platform_owner and super_admin full access across all registered console routes', () => {
       const routes = walkConsoleRoutes(path.join(process.cwd(), 'app'));
+      const owner = actorForRole('platform_owner');
       const superAdmin = actorForRole('super_admin');
       for (const route of routes) {
+        assert.equal(
+          evaluatePlatformRouteAccess(owner, route).allowed,
+          true,
+          `platform_owner must access ${route}`
+        );
         assert.equal(
           evaluatePlatformRouteAccess(superAdmin, route).allowed,
           true,
           `super_admin must access ${route}`
         );
       }
-      assert.equal(INITIAL_PLATFORM_PERMISSIONS.length, 52);
-      assert.equal(superAdmin.permissions.length, 52);
+      assert.equal(INITIAL_PLATFORM_PERMISSIONS.length, 69);
+      assert.equal(INITIAL_PLATFORM_ROLES.length, 9);
+      assert.equal(owner.permissions.length, 68);
+      assert.equal(superAdmin.permissions.length, 68);
+      assert.equal(canPerformPlatformAction(superAdmin, 'tenants.provisioning.simulate'), false);
       assert.equal(canPerformPlatformAction(superAdmin, 'tenants.provisioning.dry_run'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('operations_manager'), 'tenants.provisioning.dry_run'), true);
       assert.equal(canPerformPlatformAction(actorForRole('platform_operator'), 'tenants.provisioning.dry_run'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('technical_operator'), 'tenants.provisioning.dry_run'), true);
       assert.equal(canPerformPlatformAction(actorForRole('readonly_auditor'), 'tenants.provisioning.dry_run'), false);
       assert.equal(canPerformPlatformAction(actorForRole('support_lead'), 'tenants.provisioning.dry_run'), false);
       assert.equal(canPerformPlatformAction(actorForRole('billing_admin'), 'tenants.provisioning.dry_run'), false);
       assert.equal(canPerformPlatformAction(actorForRole('compliance_auditor'), 'tenants.provisioning.dry_run'), false);
       assert.equal(canPerformPlatformAction(superAdmin, 'tenants.provisioning.execute'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('operations_manager'), 'tenants.provisioning.execute'), true);
       assert.equal(canPerformPlatformAction(actorForRole('platform_operator'), 'tenants.provisioning.execute'), true);
+      assert.equal(canPerformPlatformAction(actorForRole('technical_operator'), 'tenants.provisioning.execute'), true);
       assert.equal(canPerformPlatformAction(actorForRole('readonly_auditor'), 'tenants.provisioning.execute'), false);
       assert.equal(canPerformPlatformAction(actorForRole('support_lead'), 'tenants.provisioning.execute'), false);
       assert.equal(canPerformPlatformAction(actorForRole('billing_admin'), 'tenants.provisioning.execute'), false);
@@ -105,15 +118,36 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
       assert.equal(canPerformPlatformAction(superAdmin, 'audit.governance.manage'), true);
     });
 
-    it('enforces least-privilege separation for platform_operator, support_lead, and billing_admin', () => {
+    it('enforces least-privilege separation for platform_operator, technical_operator, operations_manager, support_lead, and billing_admin', () => {
       const ops = actorForRole('platform_operator');
       assert.equal(evaluatePlatformRouteAccess(ops, '/organizations/new').allowed, true);
       assert.equal(evaluatePlatformRouteAccess(ops, '/system-health').allowed, true);
       assert.equal(evaluatePlatformRouteAccess(ops, '/features').allowed, true);
-      assert.equal(evaluatePlatformRouteAccess(ops, '/platform-users').allowed, false);
+      // Canonical backend grants iam.users.read, iam.invitations.read/manage, iam.roles.read to platform_operator
+      assert.equal(evaluatePlatformRouteAccess(ops, '/platform-users').allowed, true);
+      assert.equal(canPerformPlatformAction(ops, 'iam.invitations.manage'), true);
       assert.equal(evaluatePlatformRouteAccess(ops, '/subscriptions/discounts').allowed, false);
       assert.equal(evaluatePlatformRouteAccess(ops, '/subscriptions/payments').allowed, false);
       assert.equal(canPerformPlatformAction(ops, 'iam.users.create'), false);
+      assert.equal(canPerformPlatformAction(ops, 'iam.users.roles.assign'), false);
+      assert.equal(canPerformPlatformAction(ops, 'iam.roles.manage'), false);
+      assert.equal(canPerformPlatformAction(ops, 'organizations.lifecycle.manage'), false);
+      assert.equal(canPerformPlatformAction(ops, 'system.features.toggle'), false);
+      assert.equal(canPerformPlatformAction(ops, 'modules.registry.manage'), false);
+
+      const opsMgr = actorForRole('operations_manager');
+      assert.equal(evaluatePlatformRouteAccess(opsMgr, '/platform-users').allowed, true);
+      assert.equal(canPerformPlatformAction(opsMgr, 'iam.break_glass.approve'), true);
+      assert.equal(canPerformPlatformAction(opsMgr, 'iam.sessions.revoke'), true);
+      assert.equal(canPerformPlatformAction(opsMgr, 'iam.users.create'), false);
+      assert.equal(canPerformPlatformAction(opsMgr, 'billing.subscriptions.manage'), false);
+
+      const techOp = actorForRole('technical_operator');
+      assert.equal(evaluatePlatformRouteAccess(techOp, '/platform-users').allowed, true);
+      assert.equal(canPerformPlatformAction(techOp, 'iam.break_glass.request'), true);
+      assert.equal(canPerformPlatformAction(techOp, 'iam.break_glass.approve'), false);
+      assert.equal(canPerformPlatformAction(techOp, 'iam.users.read'), false);
+      assert.equal(canPerformPlatformAction(techOp, 'system.workers.manage'), true);
 
       const support = actorForRole('support_lead');
       assert.equal(evaluatePlatformRouteAccess(support, '/support').allowed, true);
@@ -123,6 +157,8 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
       assert.equal(evaluatePlatformRouteAccess(support, '/subscriptions/payments').allowed, false);
       assert.equal(evaluatePlatformRouteAccess(support, '/subscriptions/discounts').allowed, false);
       assert.equal(canPerformPlatformAction(support, 'organizations.lifecycle.manage'), false);
+      assert.equal(canPerformPlatformAction(support, 'organizations.create'), false);
+      assert.equal(canPerformPlatformAction(support, 'billing.invoices.manage'), false);
 
       const billing = actorForRole('billing_admin');
       assert.equal(evaluatePlatformRouteAccess(billing, '/subscriptions').allowed, true);
@@ -135,9 +171,11 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
       assert.equal(evaluatePlatformRouteAccess(billing, '/examination-governance').allowed, false);
       assert.equal(evaluatePlatformRouteAccess(billing, '/system-health').allowed, false);
       assert.equal(evaluatePlatformRouteAccess(billing, '/integrations').allowed, false);
+      assert.equal(canPerformPlatformAction(billing, 'billing.refunds.manage'), true);
+      assert.equal(canPerformPlatformAction(billing, 'billing.refunds.approve'), false);
     });
 
-    it('enforces read-only governance on compliance_auditor, readonly_auditor, and custom_operations_intern', () => {
+    it('enforces governance and read-only separation on compliance_auditor and readonly_auditor', () => {
       const compliance = actorForRole('compliance_auditor');
       assert.equal(evaluatePlatformRouteAccess(compliance, '/platform-users').allowed, true);
       assert.equal(evaluatePlatformRouteAccess(compliance, '/audit-logs').allowed, true);
@@ -146,7 +184,9 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
       assert.equal(canPerformPlatformAction(compliance, 'iam.roles.manage'), false);
       assert.equal(canPerformPlatformAction(compliance, 'iam.users.roles.assign'), false);
       assert.equal(canPerformPlatformAction(compliance, 'platform.settings.update'), false);
-      assert.equal(canPerformPlatformAction(compliance, 'audit.governance.manage'), false);
+      // Canonical backend grants audit.governance.manage and privacy review/incidents to compliance_auditor
+      assert.equal(canPerformPlatformAction(compliance, 'audit.governance.manage'), true);
+      assert.equal(canPerformPlatformAction(compliance, 'privacy.platform.compliance.review'), true);
       assert.equal(canPerformPlatformAction(compliance, 'operations.approvals.manage'), false);
       assert.equal(canPerformPlatformAction(compliance, 'operations.approvals.read'), true);
       assert.equal(canPerformPlatformAction(compliance, 'operations.exceptions.read'), true);
@@ -154,32 +194,13 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
       const readonly = actorForRole('readonly_auditor');
       assert.equal(evaluatePlatformRouteAccess(readonly, '/').allowed, true);
       assert.equal(evaluatePlatformRouteAccess(readonly, '/student-oversight').allowed, true);
-      assert.equal(evaluatePlatformRouteAccess(readonly, '/platform-users').allowed, false);
-      assert.equal(evaluatePlatformRouteAccess(readonly, '/audit-logs').allowed, false);
+      // Canonical backend grants read-only IAM and audit views to readonly_auditor
+      assert.equal(evaluatePlatformRouteAccess(readonly, '/platform-users').allowed, true);
+      assert.equal(evaluatePlatformRouteAccess(readonly, '/audit-logs').allowed, true);
+      assert.equal(canPerformPlatformAction(readonly, 'iam.users.read'), true);
+      assert.equal(canPerformPlatformAction(readonly, 'iam.users.create'), false);
+      assert.equal(canPerformPlatformAction(readonly, 'iam.users.roles.assign'), false);
       assert.equal(evaluatePlatformRouteAccess(readonly, '/organizations/new').allowed, false);
-
-      const intern = actorForRole('custom_operations_intern');
-      assert.equal(evaluatePlatformRouteAccess(intern, '/').allowed, true);
-      assert.equal(evaluatePlatformRouteAccess(intern, '/organizations').allowed, true);
-      assert.equal(evaluatePlatformRouteAccess(intern, '/student-oversight').allowed, true);
-      assert.equal(evaluatePlatformRouteAccess(intern, '/system-health').allowed, true);
-      for (const blocked of [
-        '/platform-users',
-        '/subscriptions',
-        '/subscriptions/invoices',
-        '/settings',
-        '/features',
-        '/analytics',
-        '/audit-logs',
-        '/data-governance',
-        '/support',
-        '/approvals',
-        '/exceptions',
-        '/communications',
-        '/integrations',
-      ]) {
-        assert.equal(evaluatePlatformRouteAccess(intern, blocked).allowed, false, `intern denied ${blocked}`);
-      }
     });
   });
 
@@ -210,10 +231,10 @@ describe('Platform (Super Admin) RBAC Engine, Route Matrix & Security Boundaries
         },
       ];
 
-      const internNav = getAccessiblePlatformNavigation(actorForRole('custom_operations_intern'), navGroups);
-      assert.equal(internNav.length, 1);
-      assert.equal(internNav[0].title, 'Core');
-      assert.deepEqual(internNav[0].items.map((i) => i.href), ['/', '/organizations', '/student-oversight']);
+      const supportNav = getAccessiblePlatformNavigation(actorForRole('support_lead'), navGroups);
+      assert.equal(supportNav.length, 2);
+      assert.deepEqual(supportNav[0].items.map((i) => i.href), ['/', '/organizations']);
+      assert.deepEqual(supportNav[1].items.map((i) => i.href), ['/subscriptions']);
 
       const billingNav = getAccessiblePlatformNavigation(actorForRole('billing_admin'), navGroups);
       assert.equal(billingNav.length, 3);

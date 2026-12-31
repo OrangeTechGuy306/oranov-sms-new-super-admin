@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { SubscriptionDetailLiveView } from '@/components/billing/SubscriptionDetailLiveView';

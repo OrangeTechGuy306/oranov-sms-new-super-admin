@@ -11,6 +11,7 @@ import {
 import { SubscriptionPlan } from '@/lib/types/subscriptions';
 import { Badge } from '@/components/ui/Badge';
 import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
+import { Modal } from '@/components/ui/Modal';
 import { formatDate } from '@/lib/utils/formatters';
 import {
   Search,
@@ -18,6 +19,7 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Inbox,
   ShieldAlert,
   Clock,
@@ -46,6 +48,7 @@ interface PlatformOperationsQueuesProps {
   queues: Record<OperationalQueueId, OperationalQueueItem[]>;
   plans: Array<Pick<SubscriptionPlan, 'id' | 'name'>>;
   mode?: 'live' | 'mock';
+  lastUpdatedAt?: string | null;
   queueStatusMap?: Partial<Record<OperationalQueueId, OperationalQueueStatusInfo>>;
 }
 
@@ -82,7 +85,7 @@ const QUEUE_META: Array<{
   {
     id: 'provisioning_exceptions',
     label: 'Provisioning Exceptions',
-    description: 'Failed, review-held, or blocked simulated provisioning preparations.',
+    description: 'Failed, review-held, or blocked provisioning preparations.',
     icon: AlertOctagon,
   },
   {
@@ -121,6 +124,7 @@ export function PlatformOperationsQueues({
   queues,
   plans,
   mode = 'mock',
+  lastUpdatedAt,
   queueStatusMap,
 }: PlatformOperationsQueuesProps) {
   const auth = useOptionalPlatformAuth();
@@ -148,13 +152,17 @@ export function PlatformOperationsQueues({
   const [planId, setPlanId] = useState('all');
   const [sortBy, setSortBy] = useState<'priority_desc' | 'date_desc' | 'date_asc' | 'name_asc'>('priority_desc');
   const [page, setPage] = useState(1);
+  const [selectedItem, setSelectedItem] = useState<OperationalQueueItem | null>(null);
 
   const effectiveQueue = visibleQueues.some((q) => q.id === selectedQueue)
     ? selectedQueue
     : visibleQueues[0]?.id || 'awaiting_activation';
   const activeMeta = visibleQueues.find((q) => q.id === effectiveQueue) || visibleQueues[0] || QUEUE_META[0];
   const activeStatus = queueStatusMap?.[effectiveQueue];
-  const rawItems = visibleQueues.length > 0 ? queues[effectiveQueue] || [] : [];
+  const rawItems = useMemo(
+    () => (visibleQueues.length > 0 ? queues[effectiveQueue] || [] : []),
+    [visibleQueues.length, queues, effectiveQueue]
+  );
 
   const result = useMemo(
     () =>
@@ -192,15 +200,22 @@ export function PlatformOperationsQueues({
             Independent queues separated cleanly across lifecycle, provisioning, subscription, support, and governance approval states.
           </p>
         </div>
-        <span
-          className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
-            mode === 'live'
-              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
-              : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
-          }`}
-        >
-          {mode === 'live' ? 'Live Backend Queues' : 'Frontend Mock Workbench'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === 'live' && lastUpdatedAt && (
+            <span className="text-[11px] font-mono text-muted-foreground">
+              Updated {formatDate(lastUpdatedAt, true)}
+            </span>
+          )}
+          <span
+            className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+              mode === 'live'
+                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
+                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+            }`}
+          >
+            {mode === 'live' ? 'Live Backend Queues' : 'Frontend Mock Workbench'}
+          </span>
+        </div>
       </div>
 
       {visibleQueues.length === 0 ? (
@@ -278,7 +293,9 @@ export function PlatformOperationsQueues({
           <select
             value={severity}
             onChange={(e) => {
-              setSeverity(e.target.value as any);
+              setSeverity(
+                e.target.value as 'all' | 'low' | 'medium' | 'high' | 'critical'
+              );
               setPage(1);
             }}
             aria-label="Filter queue by severity"
@@ -310,7 +327,11 @@ export function PlatformOperationsQueues({
 
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) =>
+              setSortBy(
+                e.target.value as 'priority_desc' | 'date_desc' | 'date_asc' | 'name_asc'
+              )
+            }
             aria-label="Sort operational queue"
             className="px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs text-foreground"
           >
@@ -408,10 +429,18 @@ export function PlatformOperationsQueues({
                 <p className="text-xs text-muted-foreground">{item.subtitle}</p>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <span className="text-[11px] text-muted-foreground font-mono hidden md:inline">
                   {formatDate(item.updatedAt)}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedItem(item)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted text-xs font-medium transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  Details
+                </button>
                 <Link
                   href={item.href}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-xs font-semibold transition-colors"
@@ -457,6 +486,100 @@ export function PlatformOperationsQueues({
         </div>
       )}
         </>
+      )}
+
+      {selectedItem && (
+        <Modal
+          isOpen
+          onClose={() => setSelectedItem(null)}
+          size="md"
+          title={selectedItem.title}
+          description={`Queue: ${activeMeta.label} • ${
+            mode === 'live' ? 'Read-only live summary' : 'Mock queue item'
+          }`}
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedItem(null)}
+                className="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted"
+              >
+                Close
+              </button>
+              {selectedItem.queueId === 'unresolved_support_cases' &&
+                selectedItem.organizationId && (
+                  <Link
+                    href={`/support?tenantId=${encodeURIComponent(selectedItem.organizationId)}`}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted"
+                  >
+                    Tenant Cases
+                    <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
+                )}
+              <Link
+                href={selectedItem.href}
+                className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90"
+              >
+                {selectedItem.actionLabel}
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                  severityStyles[selectedItem.severity] || severityStyles.medium
+                }`}
+              >
+                {selectedItem.severity}
+              </span>
+              <Badge status={selectedItem.statusBadge} size="sm" />
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {selectedItem.organizationCode}
+              </span>
+            </div>
+            <p className="text-foreground">{selectedItem.subtitle}</p>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-lg bg-muted/30 border border-border/60">
+              <div>
+                <dt className="text-[10px] text-muted-foreground">Organization</dt>
+                <dd className="font-medium text-foreground">{selectedItem.organizationName}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] text-muted-foreground">Lifecycle</dt>
+                <dd className="font-mono text-foreground">{selectedItem.lifecycleStatus}</dd>
+              </div>
+              {selectedItem.planName && (
+                <div>
+                  <dt className="text-[10px] text-muted-foreground">Plan</dt>
+                  <dd className="font-medium text-foreground">{selectedItem.planName}</dd>
+                </div>
+              )}
+              {selectedItem.subscriptionStatus && (
+                <div>
+                  <dt className="text-[10px] text-muted-foreground">Subscription Status</dt>
+                  <dd className="font-mono text-foreground">{selectedItem.subscriptionStatus}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-[10px] text-muted-foreground">Created</dt>
+                <dd className="font-mono text-foreground">
+                  {selectedItem.createdAt ? formatDate(selectedItem.createdAt, true) : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] text-muted-foreground">Updated</dt>
+                <dd className="font-mono text-foreground">
+                  {selectedItem.updatedAt ? formatDate(selectedItem.updatedAt, true) : '—'}
+                </dd>
+              </div>
+            </dl>
+            <p className="text-[11px] text-muted-foreground">
+              Queue mutations run strictly inside their authoritative module workspaces; no background processing or local retry controls are executed from this overview table.
+            </p>
+          </div>
+        </Modal>
       )}
     </div>
   );

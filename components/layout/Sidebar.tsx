@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils/cn';
-import { usePlatformStore } from '../providers/PlatformStoreContext';
+import { usePlatformStore } from '../providers/platformStoreCore';
 import { usePlatformAuth } from '../providers/PlatformAuthContext';
 import {
   getAccessiblePlatformNavigation,
@@ -12,6 +12,8 @@ import {
 } from '@/lib/iam/rbac';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { usePlatformChromeMetrics } from '@/hooks/usePlatformChromeMetrics';
+import { resolveSidebarBadges } from '@/lib/chrome/platformChromeHelpers';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
   LayoutDashboard,
@@ -73,235 +75,243 @@ interface NavGroup {
 
 export function Sidebar({ isCollapsed, onToggleCollapse, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
+  const isApiMode = getPlatformDataSourceMode() === 'api';
   const { metrics, resetToDefaults } = usePlatformStore();
+  const liveChromeMetrics = usePlatformChromeMetrics();
   const { user, primaryRole, permissions } = usePlatformAuth();
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
+  const sidebarBadges = React.useMemo(
+    () =>
+      resolveSidebarBadges({
+        isApiMode,
+        mockMetrics: isApiMode ? null : metrics,
+        liveData: isApiMode ? liveChromeMetrics : null,
+      }),
+    [isApiMode, metrics, liveChromeMetrics]
+  );
+
   const canResetFixtures =
+    !isApiMode &&
     isPlatformDevControlsEnabled() &&
     hasAnyPlatformPermission(permissions, [
       'platform.settings.update',
       'system.maintenance.manage',
     ]);
 
-  const rawNavGroups: NavGroup[] = [
-    {
-      title: 'Platform Core',
-      items: [
-        {
-          label: 'Platform Overview',
-          href: '/',
-          icon: LayoutDashboard,
-          exact: true,
-        },
-        {
-          label: 'Platform Analytics & BI',
-          href: '/analytics',
-          icon: BarChart3,
-        },
-        {
-          label: 'School Organizations',
-          href: '/organizations',
-          icon: Building2,
-          badge: metrics.totalOrganizations,
-        },
-        {
-          label: 'Student Oversight',
-          href: '/student-oversight',
-          icon: GraduationCap,
-        },
-        {
-          label: 'Academic Oversight',
-          href: '/academic-oversight',
-          icon: BookOpen,
-        },
-        {
-          label: 'Examination Governance',
-          href: '/examination-governance',
-          icon: FileCheck,
-        },
-        {
-          label: 'Onboard New School',
-          href: '/organizations/new',
-          icon: UserPlus,
-          highlight: true,
-        },
-      ],
-    },
-    {
-      title: 'Subscriptions & Billing',
-      items: [
-        {
-          label: 'Subscriptions Hub',
-          href: '/subscriptions',
-          icon: CreditCard,
-          exact: true,
-          badge:
-            getPlatformDataSourceMode() !== 'api' && metrics.trialOrganizations > 0
-              ? `${metrics.trialOrganizations} trial`
-              : undefined,
-          badgeVariant: 'warning',
-        },
-        {
-          label: 'Plan Catalogue',
-          href: '/subscriptions/plans',
-          icon: Layers,
-        },
-        {
-          label: 'Invoices & Ledger',
-          href: '/subscriptions/invoices',
-          icon: Receipt,
-        },
-        {
-          label: 'Payment Monitoring',
-          href: '/subscriptions/payments',
-          icon: DollarSign,
-        },
-        {
-          label: 'Billing Webhooks',
-          href: '/subscriptions/webhooks',
-          icon: Webhook,
-        },
-        {
-          label: 'Reconciliation',
-          href: '/subscriptions/reconciliation',
-          icon: Scale,
-        },
-        {
-          label: 'Refunds',
-          href: '/subscriptions/refunds',
-          icon: RotateCcw,
-        },
-        {
-          label: 'Adjustments',
-          href: '/subscriptions/adjustments',
-          icon: SlidersHorizontal,
-        },
-        {
-          label: 'Credit Notes',
-          href: '/subscriptions/credit-notes',
-          icon: FileMinus2,
-        },
-        {
-          label: 'Dunning',
-          href: '/subscriptions/dunning',
-          icon: Repeat,
-        },
-        {
-          label: 'Billing Exceptions',
-          href: '/subscriptions/exceptions',
-          icon: AlertOctagon,
-        },
-        {
-          label: 'Renewals & Trials',
-          href: '/subscriptions/renewals',
-          icon: Clock,
-        },
-        {
-          label: 'Monetization Analytics',
-          href: '/subscriptions/analytics',
-          icon: BarChart3,
-        },
-        {
-          label: 'Discount Policies',
-          href: '/subscriptions/discounts',
-          icon: Tag,
-        },
-      ],
-    },
-    {
-      title: 'Governance & Security',
-      items: [
-        {
-          label: 'Platform Users & Roles',
-          href: '/platform-users',
-          icon: Users2,
-          badge: metrics.activePlatformUsersCount,
-        },
-        {
-          label: 'Audit Logs & Compliance',
-          href: '/audit-logs',
-          icon: FileText,
-          badge: metrics.recentAuditCount,
-        },
-        {
-          label: 'Data Governance & Privacy',
-          href: '/data-governance',
-          icon: Database,
-          badge: metrics.openPrivacyRequestsCount > 0 ? metrics.openPrivacyRequestsCount : undefined,
-          badgeVariant: metrics.overduePrivacyRequestsCount > 0 ? 'warning' : 'default',
-        },
-        {
-          label: 'Active Sessions',
-          href: '/security/sessions',
-          icon: MonitorSmartphone,
-        },
-      ],
-    },
-    {
-      title: 'Operations & Settings',
-      items: [
-        {
-          label: 'System Health & Ops',
-          href: '/system-health',
-          icon: Activity,
-          statusDot: metrics.systemServicesOperational === metrics.systemServicesTotal ? 'operational' : 'warning',
-        },
-        {
-          label: 'Communications & Delivery',
-          href: '/communications',
-          icon: Bell,
-        },
-        {
-          label: 'Support & Tenant Success',
-          href: '/support',
-          icon: LifeBuoy,
-          badge: metrics.openTicketsCount > 0 ? metrics.openTicketsCount : undefined,
-          badgeVariant: metrics.urgentTicketsCount > 0 ? 'warning' : 'default',
-        },
-        {
-          label: 'Approvals & Workflows',
-          href: '/approvals',
-          icon: CheckSquare,
-          badge: metrics.pendingApprovalsCount && metrics.pendingApprovalsCount > 0 ? metrics.pendingApprovalsCount : undefined,
-          badgeVariant: 'warning',
-        },
-        {
-          label: 'Operational Exceptions',
-          href: '/exceptions',
-          icon: AlertOctagon,
-          badge: metrics.openExceptionsCount && metrics.openExceptionsCount > 0 ? metrics.openExceptionsCount : undefined,
-          badgeVariant: 'warning',
-        },
-        {
-          label: 'APIs & Integrations',
-          href: '/integrations',
-          icon: Webhook,
-          badge: metrics.failedDeliveriesCount > 0 ? `${metrics.failedDeliveriesCount} fail` : undefined,
-          badgeVariant: 'warning',
-        },
-        {
-          label: 'Feature Availability',
-          href: '/features',
-          icon: Sparkles,
-        },
-        {
-          label: 'Platform Settings',
-          href: '/settings',
-          icon: Sliders,
-        },
-      ],
-    },
-  ];
+  const navGroups = React.useMemo(() => {
+    const rawNavGroups: NavGroup[] = [
+      {
+        title: 'Platform Core',
+        items: [
+          {
+            label: 'Platform Overview',
+            href: '/',
+            icon: LayoutDashboard,
+            exact: true,
+          },
+          {
+            label: 'Platform Analytics & BI',
+            href: '/analytics',
+            icon: BarChart3,
+          },
+          {
+            label: 'School Organizations',
+            href: '/organizations',
+            icon: Building2,
+            badge: sidebarBadges.organizations,
+          },
+          {
+            label: 'Student Oversight',
+            href: '/student-oversight',
+            icon: GraduationCap,
+          },
+          {
+            label: 'Academic Oversight',
+            href: '/academic-oversight',
+            icon: BookOpen,
+          },
+          {
+            label: 'Examination Governance',
+            href: '/examination-governance',
+            icon: FileCheck,
+          },
+          {
+            label: 'Onboard New School',
+            href: '/organizations/new',
+            icon: UserPlus,
+            highlight: true,
+          },
+        ],
+      },
+      {
+        title: 'Subscriptions & Billing',
+        items: [
+          {
+            label: 'Subscriptions Hub',
+            href: '/subscriptions',
+            icon: CreditCard,
+            exact: true,
+            badge: sidebarBadges.subscriptionsTrial,
+            badgeVariant: 'warning',
+          },
+          {
+            label: 'Plan Catalogue',
+            href: '/subscriptions/plans',
+            icon: Layers,
+          },
+          {
+            label: 'Invoices & Ledger',
+            href: '/subscriptions/invoices',
+            icon: Receipt,
+          },
+          {
+            label: 'Payment Monitoring',
+            href: '/subscriptions/payments',
+            icon: DollarSign,
+          },
+          {
+            label: 'Billing Webhooks',
+            href: '/subscriptions/webhooks',
+            icon: Webhook,
+          },
+          {
+            label: 'Reconciliation',
+            href: '/subscriptions/reconciliation',
+            icon: Scale,
+          },
+          {
+            label: 'Refunds',
+            href: '/subscriptions/refunds',
+            icon: RotateCcw,
+          },
+          {
+            label: 'Adjustments',
+            href: '/subscriptions/adjustments',
+            icon: SlidersHorizontal,
+          },
+          {
+            label: 'Credit Notes',
+            href: '/subscriptions/credit-notes',
+            icon: FileMinus2,
+          },
+          {
+            label: 'Dunning',
+            href: '/subscriptions/dunning',
+            icon: Repeat,
+          },
+          {
+            label: 'Billing Exceptions',
+            href: '/subscriptions/exceptions',
+            icon: AlertOctagon,
+          },
+          {
+            label: 'Renewals & Trials',
+            href: '/subscriptions/renewals',
+            icon: Clock,
+          },
+          {
+            label: 'Monetization Analytics',
+            href: '/subscriptions/analytics',
+            icon: BarChart3,
+          },
+          {
+            label: 'Discount Policies',
+            href: '/subscriptions/discounts',
+            icon: Tag,
+          },
+        ],
+      },
+      {
+        title: 'Governance & Security',
+        items: [
+          {
+            label: 'Platform Users & Roles',
+            href: '/platform-users',
+            icon: Users2,
+            badge: sidebarBadges.platformUsers,
+          },
+          {
+            label: 'Audit Logs & Compliance',
+            href: '/audit-logs',
+            icon: FileText,
+            badge: sidebarBadges.auditLogs,
+          },
+          {
+            label: 'Data Governance & Privacy',
+            href: '/data-governance',
+            icon: Database,
+            badge: sidebarBadges.dataGovernance,
+            badgeVariant: sidebarBadges.dataGovernanceVariant,
+          },
+          {
+            label: 'Active Sessions',
+            href: '/security/sessions',
+            icon: MonitorSmartphone,
+          },
+        ],
+      },
+      {
+        title: 'Operations & Settings',
+        items: [
+          {
+            label: 'System Health & Ops',
+            href: '/system-health',
+            icon: Activity,
+            statusDot: sidebarBadges.systemHealthStatusDot,
+          },
+          {
+            label: 'Communications & Delivery',
+            href: '/communications',
+            icon: Bell,
+          },
+          {
+            label: 'Support & Tenant Success',
+            href: '/support',
+            icon: LifeBuoy,
+            badge: sidebarBadges.supportTickets,
+            badgeVariant: sidebarBadges.supportTicketsVariant,
+          },
+          {
+            label: 'Approvals & Workflows',
+            href: '/approvals',
+            icon: CheckSquare,
+            badge: sidebarBadges.approvals,
+            badgeVariant: 'warning',
+          },
+          {
+            label: 'Operational Exceptions',
+            href: '/exceptions',
+            icon: AlertOctagon,
+            badge: sidebarBadges.exceptions,
+            badgeVariant: 'warning',
+          },
+          {
+            label: 'APIs & Integrations',
+            href: '/integrations',
+            icon: Webhook,
+            badge: sidebarBadges.integrations,
+            badgeVariant: 'warning',
+          },
+          {
+            label: 'Feature Availability',
+            href: '/features',
+            icon: Sparkles,
+          },
+          {
+            label: 'Platform Settings',
+            href: '/settings',
+            icon: Sliders,
+          },
+        ],
+      },
+    ];
 
-  const navGroups = React.useMemo(
-    () =>
-      getAccessiblePlatformNavigation(
-        { user, primaryRole, permissions },
-        rawNavGroups
-      ),
-    [user, primaryRole, permissions, metrics]
-  );
+    return getAccessiblePlatformNavigation(
+      { user, primaryRole, permissions },
+      rawNavGroups
+    );
+  }, [user, primaryRole, permissions, sidebarBadges]);
 
   const isItemActive = (href: string, exact = false) => {
     if (exact || href === '/') {

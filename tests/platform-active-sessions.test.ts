@@ -447,7 +447,7 @@ describe('Phase 85D3: Super Admin Active Session Visibility & Revocation', () =>
 
   describe('4. Route access, RBAC visibility & UI security contracts', () => {
     test('registers /security/sessions for all active platform roles and denies unauthenticated or suspended operators', () => {
-      assert.equal(INITIAL_PLATFORM_PERMISSIONS.length, 52);
+      assert.equal(INITIAL_PLATFORM_PERMISSIONS.length, 69);
       assert.equal(resolvePlatformRoutePolicy('/security/sessions')?.pattern, '/security/sessions');
 
       for (const role of INITIAL_PLATFORM_ROLES) {

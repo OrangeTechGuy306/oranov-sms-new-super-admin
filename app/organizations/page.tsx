@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { usePlatformOrganizationsDirectory } from '@/hooks/usePlatformOrganizationsDirectory';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
@@ -14,6 +14,8 @@ import { SearchFilterBar } from '@/components/ui/SearchFilterBar';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Tabs } from '@/components/ui/Tabs';
+import { OrganizationRegistrationReviewsPanel } from '@/components/organizations/OrganizationRegistrationReviewsPanel';
 import { Organization, OrganizationLifecycleStatus } from '@/lib/types';
 import { normalizeTenantLifecycleStatus } from '@/lib/lifecycle/canonical-lifecycle';
 import {
@@ -38,6 +40,9 @@ import {
 
 function OrganizationsDirectoryLiveView() {
   const router = useRouter();
+  const [activeView, setActiveView] = useState<'directory' | 'registrations'>(
+    'directory'
+  );
   const directory = usePlatformOrganizationsDirectory();
 
   const {
@@ -323,7 +328,31 @@ function OrganizationsDirectoryLiveView() {
         }
       />
 
-      {error && !isHardErrorWithoutData && (
+      <Tabs
+        activeTab={activeView}
+        onChange={(tabId) =>
+          setActiveView(tabId as 'directory' | 'registrations')
+        }
+        tabs={[
+          {
+            id: 'directory',
+            label: 'Organizations Directory',
+            icon: <Building2 className="w-3.5 h-3.5" />,
+            count: hasLoadedOnce && !error ? meta.total : undefined,
+          },
+          {
+            id: 'registrations',
+            label: 'Registration Reviews',
+            icon: <CheckCircle className="w-3.5 h-3.5" />,
+          },
+        ]}
+      />
+
+      {activeView === 'registrations' ? (
+        <OrganizationRegistrationReviewsPanel />
+      ) : (
+        <>
+          {error && !isHardErrorWithoutData && (
         <AlertBanner
           variant={error.isForbidden ? 'warning' : 'error'}
           title={error.title}
@@ -453,15 +482,17 @@ function OrganizationsDirectoryLiveView() {
         />
       )}
 
-      {!isHardErrorWithoutData &&
-        (planLookupStatus === 'forbidden' ||
-          planLookupStatus === 'unavailable') && (
-          <p className="text-[11px] text-muted-foreground">
-            {planLookupStatus === 'forbidden'
-              ? 'Plan display names require billing.subscriptions.read; assigned plan IDs are shown directly.'
-              : 'Plan catalogue lookup is temporarily unavailable; assigned plan IDs are shown directly.'}
-          </p>
-        )}
+          {!isHardErrorWithoutData &&
+            (planLookupStatus === 'forbidden' ||
+              planLookupStatus === 'unavailable') && (
+              <p className="text-[11px] text-muted-foreground">
+                {planLookupStatus === 'forbidden'
+                  ? 'Plan display names require billing.subscriptions.read; assigned plan IDs are shown directly.'
+                  : 'Plan catalogue lookup is temporarily unavailable; assigned plan IDs are shown directly.'}
+              </p>
+            )}
+        </>
+      )}
     </div>
   );
 }

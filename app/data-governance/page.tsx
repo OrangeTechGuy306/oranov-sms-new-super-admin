@@ -4,9 +4,11 @@ import React, { useState, useTransition, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
+import { DataGovernanceLiveView } from '@/components/data-governance/DataGovernanceLiveView';
 import { GovernanceNotice } from '@/components/data-governance/GovernanceNotice';
 import { GovernanceOverviewTab } from '@/components/data-governance/GovernanceOverviewTab';
 import { DataInventoryTab } from '@/components/data-governance/DataInventoryTab';
@@ -315,6 +317,24 @@ function DataGovernanceContent() {
 }
 
 export default function DataGovernancePage() {
+  const isApiOrProd =
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api';
+
+  if (isApiOrProd) {
+    return (
+      <Suspense
+        fallback={
+          <div className="flex h-64 items-center justify-center text-xs text-muted-foreground">
+            Loading Data Governance Workspace...
+          </div>
+        }
+      >
+        <DataGovernanceLiveView />
+      </Suspense>
+    );
+  }
+
   return (
     <Suspense
       fallback={

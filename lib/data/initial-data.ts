@@ -1503,7 +1503,7 @@ export const INITIAL_PLATFORM_USERS: PlatformUser[] = [
     name: 'Jordan Vance',
     email: 'jordan.v@saas-platform.internal',
     role: 'support_lead',
-    assignedRoles: ['support_lead', 'custom_operations_intern'],
+    assignedRoles: ['support_lead'],
     status: 'suspended',
     department: 'Contractor Operations',
     lastLoginAt: '2026-01-14T15:00:00Z',

@@ -41,15 +41,21 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import {
+  InvoiceHeaderActions,
+  InvoiceVoidAction,
+} from "./actions/InvoiceAndTaxActionsPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 200] as const;
 
 function InvoiceDetailModal({
   invoiceId,
   onClose,
+  onChanged,
 }: {
   invoiceId: string;
   onClose: () => void;
+  onChanged?: () => void;
 }) {
   const detail = useBillingInvoiceDetail(invoiceId);
 
@@ -63,9 +69,22 @@ function InvoiceDetailModal({
           ? `Invoice ${detail.data.invoice.invoiceNumber}`
           : "Invoice Details"
       }
-      description="Read-only invoice detail loaded from GET /api/platform/v1/billing/invoices/:id"
+      description="Invoice detail loaded from GET /api/platform/v1/billing/invoices/:id"
       footer={
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <div>
+            {detail.data && (
+              <InvoiceVoidAction
+                invoiceId={detail.data.invoice.id}
+                invoiceNumber={detail.data.invoice.invoiceNumber}
+                status={detail.data.invoice.status}
+                onVoided={() => {
+                  detail.refresh();
+                  onChanged?.();
+                }}
+              />
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -559,16 +578,18 @@ export function InvoicesLedgerLiveView() {
     <div className="space-y-6">
       <PageHeader
         title="Invoices & Ledger"
-        description="Read-only commercial invoice directory backed by GET /api/platform/v1/billing/invoices and verified detail inspection."
+        description="Commercial invoice directory with idempotent generation, tax configuration management, and void controls backed by platform APIs."
         backUrl="/subscriptions"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
         }
       />
 
       <SubscriptionNavTabs />
+
+      <InvoiceHeaderActions onChanged={invoices.refresh} />
 
       <BillingReadOnlyNotice
         lastUpdatedAt={invoices.lastUpdatedAt}
@@ -776,6 +797,7 @@ export function InvoicesLedgerLiveView() {
         <InvoiceDetailModal
           invoiceId={selectedInvoiceId}
           onClose={() => setSelectedInvoiceId(null)}
+          onChanged={invoices.refresh}
         />
       )}
     </div>

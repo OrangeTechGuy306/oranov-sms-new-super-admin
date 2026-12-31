@@ -2,15 +2,19 @@
 
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { buildAuditLogsHref } from '@/lib/audit/auditManagement';
 import { useSearchParams } from 'next/navigation';
 import {
   Activity,
   AlertCircle,
   AlertTriangle,
+  Ban,
   Building,
   Building2,
   CheckCircle,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   CreditCard,
   ExternalLink,
@@ -20,7 +24,9 @@ import {
   Lock,
   Mail,
   MapPin,
+  Plus,
   RefreshCw,
+  Send,
   Server,
   ShieldAlert,
   Sliders,
@@ -40,6 +46,13 @@ import {
 import { Tabs } from '@/components/ui/Tabs';
 import { ProvisioningDryRunPanelView } from '@/components/organizations/ProvisioningDryRunPanel';
 import { ProvisioningExecutionPanelView } from '@/components/organizations/ProvisioningExecutionPanel';
+import { OrganizationProfileEditCard } from '@/components/organizations/OrganizationProfileEditCard';
+import { OrganizationLifecycleModal } from '@/components/organizations/OrganizationLifecycleModal';
+import { CreateCampusModal } from '@/components/organizations/CreateCampusModal';
+import { OwnerInvitationActionModal } from '@/components/organizations/OwnerInvitationActionModal';
+import { RegistrationReviewModal } from '@/components/organizations/RegistrationReviewModal';
+import { TenantEntitlementsLivePanel } from '@/components/catalog/TenantEntitlementsLivePanel';
+import { getAllowedLifecycleTransitions } from '@/lib/organizations/organizationManagement';
 import { useProvisioningDryRun } from '@/hooks/useProvisioningDryRun';
 import { useProvisioningExecution } from '@/hooks/useProvisioningExecution';
 import {
@@ -225,6 +238,22 @@ function OrganizationDetailsTabSync({
 
 export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
   const [activeTab, setActiveTab] = useState<OrganizationDetailTabId>('overview');
+  const [isLifecycleModalOpen, setIsLifecycleModalOpen] = useState(false);
+  const [isAddCampusModalOpen, setIsAddCampusModalOpen] = useState(false);
+  const [registrationModalMode, setRegistrationModalMode] = useState<
+    'upsert' | 'decide' | null
+  >(null);
+  const [invitationModal, setInvitationModal] = useState<{
+    mode: 'resend' | 'revoke';
+    invitation: OrganizationOwnerInvitationItem | null;
+  } | null>(null);
+  const [previewInvalidation, setPreviewInvalidation] = useState<{
+    evaluatedAt: string;
+    reason: string;
+  } | null>(null);
+  const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(
+    null
+  );
 
   const details = usePlatformOrganizationDetails(organizationId, activeTab);
   const dryRun = useProvisioningDryRun(organizationId);
@@ -243,6 +272,9 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
     retryPlans,
     invoices,
     provisioning,
+    provisioningLatestJob,
+    provisioningPage,
+    setProvisioningPage,
     lifecycleEvents,
     ownerInvitations,
     registrationReview,
@@ -251,6 +283,14 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
     approvals,
     auditLogs,
   } = details;
+  const markPreviewStale = (reason: string) => {
+    if (dryRun.result) {
+      setPreviewInvalidation({
+        evaluatedAt: dryRun.result.evaluatedAt,
+        reason,
+      });
+    }
+  };
   const execution = useProvisioningExecution({
     organizationId,
     previewResult: dryRun.result,
@@ -460,6 +500,19 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
   const invitationColumns: Column<OrganizationOwnerInvitationItem>[] = useMemo(
     () => [
       {
+        key: 'id',
+        header: 'Invitation ID',
+        className: 'min-w-[140px]',
+        render: (inv) => (
+          <span
+            className="font-mono text-[11px] text-muted-foreground break-all"
+            title={inv.id}
+          >
+            {inv.id}
+          </span>
+        ),
+      },
+      {
         key: 'invitedEmail',
         header: 'Invited Email',
         render: (inv) => (
@@ -471,7 +524,22 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
       {
         key: 'status',
         header: 'Status',
-        render: (inv) => <Badge status={inv.status} size="sm" />,
+        render: (inv) => (
+          <div className="space-y-0.5">
+            {inv.isKnownStatus ? (
+              <Badge status={inv.status} size="sm" />
+            ) : (
+              <Badge variant="neutral" size="sm">
+                {inv.status.toUpperCase()} (Unrecognized)
+              </Badge>
+            )}
+            {inv.isExpiredByTime && (
+              <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                Past expiry timestamp
+              </p>
+            )}
+          </div>
+        ),
       },
       {
         key: 'resendCount',
@@ -529,8 +597,59 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
           return <span className="text-xs text-muted-foreground">—</span>;
         },
       },
+      ...(permissions.canManageLifecycle
+        ? [
+            {
+              key: 'actions',
+              header: 'Actions',
+              align: 'right' as const,
+              className: 'whitespace-nowrap',
+              render: (inv: OrganizationOwnerInvitationItem) => {
+                if (!inv.canResend && !inv.canRevoke) {
+                  return (
+                    <span className="text-[11px] text-muted-foreground">
+                      No actions
+                    </span>
+                  );
+                }
+                return (
+                  <div className="inline-flex items-center justify-end gap-1.5">
+                    {inv.canResend && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionSuccessMessage(null);
+                          setInvitationModal({ mode: 'resend', invitation: inv });
+                        }}
+                        data-testid={`resend-invitation-${inv.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-foreground text-[11px] font-semibold hover:bg-muted transition-colors cursor-pointer"
+                      >
+                        <Send className="w-3 h-3" />
+                        Resend
+                      </button>
+                    )}
+                    {inv.canRevoke && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionSuccessMessage(null);
+                          setInvitationModal({ mode: 'revoke', invitation: inv });
+                        }}
+                        data-testid={`revoke-invitation-${inv.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-200 dark:border-rose-900 bg-rose-50/60 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-[11px] font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer"
+                      >
+                        <Ban className="w-3 h-3" />
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                );
+              },
+            },
+          ]
+        : []),
     ],
-    []
+    [permissions.canManageLifecycle]
   );
 
   const tabSyncNode = (
@@ -690,7 +809,30 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
 
   const displayHost = org.customDomain || org.subdomain || org.slug;
   const subData = subscription.data;
-  const provLatest = provisioning.data?.latestJob ?? null;
+  const provLatest = provisioningLatestJob;
+  const previewEvaluatedMs = dryRun.result
+    ? Date.parse(dryRun.result.evaluatedAt)
+    : NaN;
+  const orgUpdatedMs = org.timestamps.updatedAt
+    ? Date.parse(org.timestamps.updatedAt)
+    : NaN;
+  const previewStaleReason = dryRun.result
+    ? previewInvalidation &&
+      previewInvalidation.evaluatedAt === dryRun.result.evaluatedAt
+      ? previewInvalidation.reason
+      : !Number.isNaN(previewEvaluatedMs) &&
+          !Number.isNaN(orgUpdatedMs) &&
+          orgUpdatedMs > previewEvaluatedMs
+        ? 'The organization record was updated after this readiness preview was evaluated.'
+        : null
+    : null;
+  const latestOwnerInvitation = ownerInvitations.data[0] ?? null;
+  const canIssueNewOwnerInvitation =
+    permissions.canManageLifecycle &&
+    ownerInvitations.status === 'ready' &&
+    !ownerInvitations.data.some(
+      (i) => i.status === 'accepted' || i.status === 'pending'
+    );
   const storedOnboardingPercent = org.onboarding.completionPercent;
   const onboardingBadgePercent =
     storedOnboardingPercent ?? org.readiness.completionPercent;
@@ -715,6 +857,17 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
       : undefined;
 
   const primaryWebsiteUrl = org.contact.websiteUrl;
+  const allowedLifecycleTransitions = getAllowedLifecycleTransitions(
+    org.lifecycleStatus
+  );
+  const existingRegistrationChecklist = registrationReview.data
+    ? Object.fromEntries(
+        registrationReview.data.checklistEntries.map((entry) => [
+          entry.key,
+          entry.checked,
+        ])
+      )
+    : undefined;
 
   return (
     <div className="space-y-6">
@@ -727,9 +880,21 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
         badge={<Badge status={org.lifecycleStatus} dot size="md" />}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            <Badge variant="neutral" size="sm">
-              Read-Only View
-            </Badge>
+            {permissions.canManageLifecycle &&
+              allowedLifecycleTransitions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionSuccessMessage(null);
+                    setIsLifecycleModalOpen(true);
+                  }}
+                  data-testid="open-lifecycle-modal-btn"
+                  className="px-3 py-2 text-xs font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  Transition Lifecycle
+                </button>
+              )}
             <button
               type="button"
               onClick={refreshAll}
@@ -745,6 +910,12 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
           </div>
         }
       />
+
+      {actionSuccessMessage && (
+        <AlertBanner variant="info" title="Change Confirmed">
+          <p>{actionSuccessMessage}</p>
+        </AlertBanner>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1340,15 +1511,31 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                 Registered Campuses &amp; Branches
               </h3>
               <p className="text-xs text-muted-foreground">
-                Read-only topology returned by the platform organization details
-                endpoint. Campus creation and edits are excluded in this phase.
+                Campus topology returned by the platform organization details
+                endpoint. New campuses are validated against plan quotas server-side.
               </p>
             </div>
-            {org.technical.maxCampuses !== null && (
-              <span className="text-xs font-mono text-muted-foreground bg-muted px-2.5 py-1 rounded-lg border border-border self-start sm:self-auto">
-                Quota: {org.campuses.length} / {org.technical.maxCampuses}
-              </span>
-            )}
+            <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+              {org.technical.maxCampuses !== null && (
+                <span className="text-xs font-mono text-muted-foreground bg-muted px-2.5 py-1 rounded-lg border border-border">
+                  Quota: {org.campuses.length} / {org.technical.maxCampuses}
+                </span>
+              )}
+              {permissions.canManageCampuses && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionSuccessMessage(null);
+                    setIsAddCampusModalOpen(true);
+                  }}
+                  data-testid="open-add-campus-modal-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Campus
+                </button>
+              )}
+            </div>
           </div>
 
           <DataTable
@@ -1435,6 +1622,7 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
             organizationId={org.id}
             organizationName={org.name}
             state={dryRun}
+            staleReason={previewStaleReason}
           />
 
           <ProvisioningExecutionPanelView
@@ -1443,21 +1631,25 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
             persistedPlanId={subData?.planId ?? org.planId ?? null}
             persistedPlanName={subData?.planName ?? null}
             previewResult={dryRun.result}
+            previewStaleReason={previewStaleReason}
             state={execution}
           />
 
           <div className="bg-card text-card-foreground p-5 rounded-xl border border-border shadow-xs space-y-4">
-            <div className="border-b border-border/50 pb-3">
-              <h3 className="font-semibold text-sm text-foreground">
-                Provisioning Jobs &amp; Stage Logs
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Read-only history from{' '}
-                <code className="font-mono">
-                  GET /api/platform/v1/tenants/{'{tenantId}'}/provisioning
-                </code>
-                .
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/50 pb-3">
+              <div>
+                <h3 className="font-semibold text-sm text-foreground">
+                  Provisioning Jobs &amp; Stage Logs
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Read-only history from{' '}
+                  <code className="font-mono">
+                    GET /api/platform/v1/tenants/{'{tenantId}'}/provisioning
+                  </code>
+                  . Responsible operator ID is not returned by this endpoint.
+                </p>
+              </div>
+              <SectionRetryButton onClick={provisioning.retry} />
             </div>
 
             <SectionStatusGate
@@ -1478,15 +1670,19 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                         key={job.id}
                         className="p-3.5 rounded-lg border border-border bg-muted/20 text-xs space-y-1.5"
                       >
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="font-mono font-bold text-foreground">
-                            Job {job.id.slice(0, 8)} • Stage {job.currentStage}/
-                            {job.totalStages}
-                          </span>
+                        <div className="flex items-start justify-between gap-2 flex-wrap">
+                          <div className="space-y-0.5 min-w-0">
+                            <span className="font-mono font-bold text-foreground break-all block">
+                              Job ID: {job.id}
+                            </span>
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              Stage {job.currentStage} / {job.totalStages} • Attempts: {job.attemptCount}
+                            </span>
+                          </div>
                           <Badge status={job.status} size="sm" />
                         </div>
-                        <p className="text-[11px] text-muted-foreground font-mono">
-                          Attempts: {job.attemptCount}
+                        <p className="text-[11px] text-muted-foreground font-mono break-words">
+                          Created: {formatDate(job.createdAt, true)}
                           {job.requestedPlanId
                             ? ` • Plan: ${job.requestedPlanId}`
                             : ''}
@@ -1495,6 +1691,9 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                             : ''}
                           {job.completedAt
                             ? ` • Completed: ${formatDate(job.completedAt, true)}`
+                            : ''}
+                          {job.compensatedAt
+                            ? ` • Compensated: ${formatDate(job.compensatedAt, true)}`
                             : ''}
                         </p>
                         {job.lastErrorMessage && (
@@ -1509,18 +1708,57 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                     ))}
                   </div>
 
-                  {provisioning.data.latestJob?.compensatedAt && (
-                    <p className="text-[11px] text-amber-700 dark:text-amber-300 font-mono">
-                      Latest job compensated:{' '}
-                      {formatDate(provisioning.data.latestJob.compensatedAt, true)}
-                    </p>
-                  )}
+                  {provisioning.data.pagination &&
+                    provisioning.data.pagination.totalPages > 1 && (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-border/50 text-xs">
+                        <span className="text-muted-foreground font-mono">
+                          Page {provisioning.data.pagination.page} of{' '}
+                          {provisioning.data.pagination.totalPages} •{' '}
+                          {provisioning.data.pagination.totalJobs} total{' '}
+                          {provisioning.data.pagination.totalJobs === 1 ? 'job' : 'jobs'}
+                        </span>
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProvisioningPage(Math.max(1, provisioningPage - 1))
+                            }
+                            disabled={provisioningPage <= 1}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-foreground font-semibold hover:bg-muted disabled:opacity-50 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                            Previous
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProvisioningPage(provisioningPage + 1)
+                            }
+                            disabled={!provisioning.data.pagination.hasMore}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-foreground font-semibold hover:bg-muted disabled:opacity-50 cursor-pointer"
+                          >
+                            Next
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                   {provisioning.data.stageLogs.length > 0 && (
                     <div className="space-y-2 pt-2 border-t border-border/50">
-                      <h4 className="text-xs font-semibold text-foreground">
-                        Stage Execution Logs
-                      </h4>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <h4 className="text-xs font-semibold text-foreground">
+                          Stage Execution Logs
+                        </h4>
+                        {provisioning.data.pagination &&
+                          provisioning.data.pagination.totalStageLogs >
+                            provisioning.data.stageLogs.length && (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-300 font-mono">
+                              Showing {provisioning.data.stageLogs.length} of{' '}
+                              {provisioning.data.pagination.totalStageLogs} stage logs
+                            </span>
+                          )}
+                      </div>
                       <div className="space-y-1.5 max-h-80 overflow-y-auto">
                         {provisioning.data.stageLogs.map((log) => (
                           <div
@@ -1533,7 +1771,7 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                                   Stage {log.stageNumber}: {log.stageLabel}
                                 </span>
                                 <span className="text-[10px] text-muted-foreground font-mono">
-                                  Attempt {log.attemptNumber}
+                                  Job {log.jobId.slice(0, 8)} • Attempt {log.attemptNumber}
                                 </span>
                                 {log.compensationStatus &&
                                   log.compensationStatus !== 'NONE' && (
@@ -1573,15 +1811,30 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
           aria-label="Organization Profile"
           className="space-y-5"
         >
+          <OrganizationProfileEditCard
+            organization={org}
+            canUpdate={permissions.canUpdateOrganizations}
+            onUpdated={() => {
+              markPreviewStale(
+                'Organization profile metadata was updated after this preview ran.'
+              );
+              setActionSuccessMessage(
+                'Organization profile metadata updated and refreshed.'
+              );
+              retryCore();
+              if (permissions.canReadAuditLogs) auditLogs.retry();
+            }}
+          />
+
           <div className="bg-card text-card-foreground p-6 rounded-xl border border-border shadow-xs space-y-5">
             <div className="border-b border-border/50 pb-3">
               <h3 className="font-semibold text-sm text-foreground">
                 Organization Identity &amp; Legal Profile
               </h3>
               <p className="text-xs text-muted-foreground">
-                Read-only view of institutional identity, contact, location, and
-                governance metadata. Sensitive tax identifiers and raw internal
-                metadata are intentionally omitted.
+                Institutional identity, contact, location, and governance metadata
+                returned by the platform backend. Sensitive tax identifiers and raw
+                internal metadata are intentionally omitted.
               </p>
             </div>
 
@@ -1888,16 +2141,40 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
             )}
           </div>
 
-          {/* Owner Invitations (Read-Only) */}
-          <div className="bg-card text-card-foreground p-5 rounded-xl border border-border shadow-xs space-y-3">
-            <div className="border-b border-border/50 pb-2.5">
-              <h3 className="font-semibold text-sm text-foreground">
-                Owner Invitations
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Read-only invitation history (invitation tokens are never
-                exposed). Resend and revoke actions are excluded in this phase.
-              </p>
+          {/* Owner Invitations */}
+          <div
+            id="owner-invitations-section"
+            className="bg-card text-card-foreground p-5 rounded-xl border border-border shadow-xs space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/50 pb-2.5">
+              <div>
+                <h3 className="font-semibold text-sm text-foreground">
+                  Owner Invitations
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Invitation tokens and activation links are never exposed.
+                  Resending generates a replacement invitation and supersedes any
+                  pending invite; email delivery status is not confirmed by the
+                  resend endpoint.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {canIssueNewOwnerInvitation && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionSuccessMessage(null);
+                      setInvitationModal({ mode: 'resend', invitation: null });
+                    }}
+                    data-testid="issue-owner-invitation-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Issue Owner Invitation
+                  </button>
+                )}
+                <SectionRetryButton onClick={ownerInvitations.retry} />
+              </div>
             </div>
             <SectionStatusGate
               state={ownerInvitations}
@@ -1941,18 +2218,26 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                         Assigned Subscription Plan
                       </h3>
                       <p className="text-xs text-muted-foreground">
-                        Read-only commercial profile and subscription state.
-                        Plan changes and payment actions are excluded in this
-                        phase.
+                        Authoritative commercial profile and subscription state.
+                        Open Subscription Management for lifecycle, add-on, and
+                        usage controls.
                       </p>
                     </div>
-                    {subData.effectiveStatus ? (
-                      <Badge status={subData.effectiveStatus} dot size="md" />
-                    ) : (
-                      <Badge variant="neutral" size="sm">
-                        No Subscription Record
-                      </Badge>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {subData.effectiveStatus ? (
+                        <Badge status={subData.effectiveStatus} dot size="md" />
+                      ) : (
+                        <Badge variant="neutral" size="sm">
+                          No Subscription Record
+                        </Badge>
+                      )}
+                      <Link
+                        href={`/organizations/${encodeURIComponent(org.id)}/subscription`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-colors"
+                      >
+                        Open Subscription Workspace →
+                      </Link>
+                    </div>
                   </div>
 
                   {!subData.hasSubscriptionRecord && !subData.hasCommercialProfile ? (
@@ -2273,30 +2558,14 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
         </section>
       )}
 
-      {/* Tab 6: Feature Entitlements (Unavailable — no read-only GET endpoint) */}
+      {/* Tab 6: Feature Entitlements (Read-Only Live View — SA-06) */}
       {activeTab === 'entitlements' && (
         <section
           role="tabpanel"
           aria-label="Feature Entitlements"
           className="space-y-4"
         >
-          <AlertBanner variant="info" title="Endpoint Unavailable">
-            Effective per-tenant feature entitlements are not displayed here
-            because the backend does not expose a read-only{' '}
-            <code className="font-mono">GET</code> endpoint for tenant-resolved
-            entitlements (only{' '}
-            <code className="font-mono">
-              POST /api/platform/v1/tenants/{'{tenantId}'}/entitlements/evaluate
-            </code>{' '}
-            and the global{' '}
-            <code className="font-mono">GET /api/platform/v1/modules</code>{' '}
-            catalog exist).
-          </AlertBanner>
-          <EmptyState
-            icon={<Sparkles className="w-9 h-9 text-muted-foreground" />}
-            title="Feature Entitlements Unavailable"
-            description="No mock or global catalog data is substituted for tenant-specific entitlements. This section remains read-only until a dedicated GET endpoint is provided."
-          />
+          <TenantEntitlementsLivePanel tenantId={org.id} />
         </section>
       )}
 
@@ -2413,13 +2682,124 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
         </section>
       )}
 
-      {/* Tab 8: Onboarding Progress (Read-Only) */}
+      {/* Tab 8: Onboarding Progress */}
       {activeTab === 'onboarding' && (
         <section
           role="tabpanel"
           aria-label="Onboarding Checklist"
           className="space-y-5"
         >
+          {/* Distinct Onboarding & Lifecycle Status Breakdown */}
+          <div className="bg-card text-card-foreground p-5 rounded-xl border border-border shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/50 pb-3">
+              <div>
+                <h3 className="font-semibold text-sm text-foreground">
+                  Tenant Onboarding &amp; Activation Status Breakdown
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Each milestone is tracked independently by the backend.
+                  Registration approval, local provisioning completion, and owner
+                  invitation acceptance do <strong>not</strong> automatically
+                  activate the organization.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('readiness')}
+                  className="px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground text-[11px] font-semibold hover:bg-muted transition-colors cursor-pointer"
+                >
+                  Open Provisioning
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  className="px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground text-[11px] font-semibold hover:bg-muted transition-colors cursor-pointer"
+                >
+                  Manage Invitations
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-lg border border-border/60 bg-muted/20 space-y-1.5">
+                <span className="text-[11px] font-medium text-muted-foreground block">
+                  Tenant Lifecycle
+                </span>
+                <Badge status={org.lifecycleStatus} dot size="sm" />
+                <p className="text-[10px] text-muted-foreground">
+                  Controls live tenant portal access (manual transition).
+                </p>
+              </div>
+              <div className="p-3 rounded-lg border border-border/60 bg-muted/20 space-y-1.5">
+                <span className="text-[11px] font-medium text-muted-foreground block">
+                  Registration Review
+                </span>
+                {registrationReview.status === 'loading' ||
+                registrationReview.status === 'idle' ? (
+                  <LoadingSkeleton className="h-5 w-24" />
+                ) : registrationReview.status === 'ready' &&
+                  registrationReview.data ? (
+                  <Badge status={registrationReview.data.status} size="sm" />
+                ) : (
+                  <span className="text-muted-foreground">
+                    {registrationReview.status === 'error'
+                      ? 'Unavailable'
+                      : 'No review record'}
+                  </span>
+                )}
+                <p className="text-[10px] text-muted-foreground">
+                  Approval advances Draft/Pending to Onboarding, not Active.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg border border-border/60 bg-muted/20 space-y-1.5">
+                <span className="text-[11px] font-medium text-muted-foreground block">
+                  Local Provisioning
+                </span>
+                {provisioning.status === 'loading' ||
+                provisioning.status === 'idle' ? (
+                  <LoadingSkeleton className="h-5 w-24" />
+                ) : provLatest ? (
+                  <Badge status={provLatest.status} size="sm" />
+                ) : (
+                  <span className="text-muted-foreground">
+                    {provisioning.status === 'error'
+                      ? 'Unavailable'
+                      : 'No job recorded'}
+                  </span>
+                )}
+                <p className="text-[10px] text-muted-foreground">
+                  8-stage DB setup. Completion never auto-activates.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg border border-border/60 bg-muted/20 space-y-1.5">
+                <span className="text-[11px] font-medium text-muted-foreground block">
+                  Owner Invitation
+                </span>
+                {ownerInvitations.status === 'loading' ||
+                ownerInvitations.status === 'idle' ? (
+                  <LoadingSkeleton className="h-5 w-24" />
+                ) : latestOwnerInvitation ? (
+                  latestOwnerInvitation.isKnownStatus ? (
+                    <Badge status={latestOwnerInvitation.status} size="sm" />
+                  ) : (
+                    <Badge variant="neutral" size="sm">
+                      {latestOwnerInvitation.status.toUpperCase()}
+                    </Badge>
+                  )
+                ) : (
+                  <span className="text-muted-foreground">
+                    {ownerInvitations.status === 'error'
+                      ? 'Unavailable'
+                      : 'None issued'}
+                  </span>
+                )}
+                <p className="text-[10px] text-muted-foreground">
+                  Acceptance activates the owner account, not the tenant.
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div className="bg-card text-card-foreground p-6 rounded-xl border border-border shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/50 pb-4">
               <div>
@@ -2566,19 +2946,51 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
             )}
           </div>
 
-          {/* Registration Review Status (Read-Only) */}
+          {/* Registration Review Status */}
           <div className="bg-card text-card-foreground p-5 rounded-xl border border-border shadow-xs space-y-3">
-            <div className="border-b border-border/50 pb-2.5">
-              <h3 className="font-semibold text-sm text-foreground">
-                Registration Review Record
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Read-only review status from{' '}
-                <code className="font-mono">
-                  GET /api/platform/v1/registrations?tenantId=...
-                </code>
-                .
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/50 pb-2.5">
+              <div>
+                <h3 className="font-semibold text-sm text-foreground">
+                  Registration Review Record
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Review status from{' '}
+                  <code className="font-mono">
+                    GET /api/platform/v1/registrations?tenantId=...
+                  </code>
+                  .
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {permissions.canCreateOrganizations && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionSuccessMessage(null);
+                      setRegistrationModalMode('upsert');
+                    }}
+                    data-testid="open-registration-checklist-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-background text-foreground text-xs font-semibold hover:bg-muted transition-colors cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    {registrationReview.data ? 'Update Checklist' : 'Start Review'}
+                  </button>
+                )}
+                {permissions.canManageLifecycle && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionSuccessMessage(null);
+                      setRegistrationModalMode('decide');
+                    }}
+                    data-testid="open-registration-decide-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+                  >
+                    <CheckCircle className="w-3.5 h-3.5" />
+                    Record Decision
+                  </button>
+                )}
+              </div>
             </div>
             <SectionStatusGate
               state={registrationReview}
@@ -2928,6 +3340,14 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
                   Showing up to {auditLogs.data.length} most recent events.
                 </span>
               )}
+              {permissions.canReadAuditLogs && (
+                <Link
+                  href={buildAuditLogsHref({ tenantId: org.id })}
+                  className="text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+                >
+                  Open Full Audit Logs
+                </Link>
+              )}
             </div>
             <SectionStatusGate
               state={auditLogs}
@@ -2969,6 +3389,98 @@ export function OrganizationDetailsLiveView({ organizationId }: LiveViewProps) {
             </SectionStatusGate>
           </div>
         </section>
+      )}
+
+      {isLifecycleModalOpen && (
+        <OrganizationLifecycleModal
+          isOpen={true}
+          organization={org}
+          onClose={() => setIsLifecycleModalOpen(false)}
+          onTransitioned={(confirmedStatus) => {
+            markPreviewStale(
+              `Organization lifecycle transitioned to ${confirmedStatus.replace(/_/g, ' ')} after this preview ran.`
+            );
+            setActionSuccessMessage(
+              `Organization lifecycle transitioned to ${confirmedStatus.replace(/_/g, ' ')}.`
+            );
+            retryCore();
+            lifecycleEvents.retry();
+            if (permissions.canReadAuditLogs) auditLogs.retry();
+          }}
+        />
+      )}
+
+      {isAddCampusModalOpen && (
+        <CreateCampusModal
+          isOpen={true}
+          organizationId={org.id}
+          organizationName={org.name}
+          hasMainCampus={Boolean(
+            org.campuses.some(
+              (c) => c.isMainCampus && c.status.toUpperCase() !== 'ARCHIVED'
+            )
+          )}
+          defaultCountry={org.technical.country ?? org.location.country}
+          defaultTimezone={org.technical.timezone}
+          onClose={() => setIsAddCampusModalOpen(false)}
+          onCreated={(campusName, campusCode) => {
+            markPreviewStale(
+              `Campus "${campusName}" (${campusCode}) was added after this preview ran.`
+            );
+            setActionSuccessMessage(
+              `Campus "${campusName}" (${campusCode}) created and confirmed by the platform backend.`
+            );
+            retryCore();
+            if (permissions.canReadAuditLogs) auditLogs.retry();
+          }}
+        />
+      )}
+
+      {registrationModalMode && (
+        <RegistrationReviewModal
+          isOpen={true}
+          mode={registrationModalMode}
+          tenantId={org.id}
+          organizationName={org.name}
+          organizationLifecycleStatus={org.lifecycleStatus}
+          defaultSubmittedByEmail={org.contact.email}
+          existingChecklist={existingRegistrationChecklist}
+          existingReviewNotes={registrationReview.data?.reviewNotes}
+          onClose={() => setRegistrationModalMode(null)}
+          onSaved={(msg) => {
+            markPreviewStale(
+              'Registration review state changed after this preview ran.'
+            );
+            setActionSuccessMessage(msg);
+            registrationReview.retry();
+            retryCore();
+            lifecycleEvents.retry();
+            if (permissions.canReadAuditLogs) auditLogs.retry();
+          }}
+        />
+      )}
+
+      {invitationModal && (
+        <OwnerInvitationActionModal
+          isOpen={true}
+          mode={invitationModal.mode}
+          organizationId={org.id}
+          organizationName={org.name}
+          invitation={invitationModal.invitation}
+          onClose={() => setInvitationModal(null)}
+          onRefreshInvitations={() => {
+            ownerInvitations.retry();
+          }}
+          onCompleted={(msg) => {
+            markPreviewStale(
+              'Owner invitation state changed after this preview ran.'
+            );
+            setActionSuccessMessage(msg);
+            ownerInvitations.retry();
+            retryCore();
+            if (permissions.canReadAuditLogs) auditLogs.retry();
+          }}
+        />
       )}
     </div>
   );

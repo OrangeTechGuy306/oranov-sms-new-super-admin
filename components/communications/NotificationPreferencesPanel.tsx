@@ -3,7 +3,7 @@
 import React from 'react';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { Sliders, Moon, Lock, Info, CheckCircle2, AlertCircle, ShieldAlert } from 'lucide-react';
 
 export function NotificationPreferencesPanel() {

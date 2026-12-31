@@ -72,10 +72,15 @@ export function evaluateEffectivePermissions(
 
   const effectivePermissions: PlatformPermission[] = [];
   const privilegedPermissions: PlatformPermission[] = [];
+  const deprecatedPermissions: PlatformPermission[] = [];
 
   for (const pId of effectivePermissionIds) {
     const perm = permissionMap.get(pId);
     if (perm) {
+      if (perm.isDeprecated || perm.status === 'deprecated') {
+        deprecatedPermissions.push(perm);
+        continue;
+      }
       effectivePermissions.push(perm);
       if (perm.isPrivileged) {
         privilegedPermissions.push(perm);
@@ -86,8 +91,11 @@ export function evaluateEffectivePermissions(
   // Sort permissions by domain then action
   effectivePermissions.sort((a, b) => a.domain.localeCompare(b.domain) || a.action.localeCompare(b.action));
   privilegedPermissions.sort((a, b) => a.domain.localeCompare(b.domain) || a.action.localeCompare(b.action));
+  deprecatedPermissions.sort((a, b) => a.domain.localeCompare(b.domain) || a.action.localeCompare(b.action));
 
-  const isSuperAdmin = assignedRoles.some((r) => r.id === 'super_admin');
+  const isSuperAdmin = assignedRoles.some(
+    (r) => r.id === 'platform_owner' || r.id === 'super_admin'
+  );
 
   return {
     userId: user.id,
@@ -97,6 +105,7 @@ export function evaluateEffectivePermissions(
     assignedRoles,
     effectivePermissions,
     privilegedPermissions,
+    deprecatedPermissions,
     inheritedFrom,
     invalidRoleReferences,
     invalidPermissionReferences,
@@ -107,7 +116,8 @@ export function evaluateEffectivePermissions(
 
 /**
  * Validates role assignment or revocation on an administrator account.
- * Enforces business continuity invariant: The platform must retain at least one active Super-Admin.
+ * Enforces business continuity invariant: The platform must retain at least one active
+ * Platform Owner or Super Admin (matching backend `platform-owner-guard`).
  */
 export function validateRoleAssignment(
   user: PlatformUser,
@@ -146,19 +156,25 @@ export function validateRoleAssignment(
     return { valid: false, error: `User does not currently hold the role "${role.name}".` };
   }
 
-  // Check Invariant: Minimum 1 active Super-Admin
-  if (targetRoleId === 'super_admin') {
-    const activeSuperAdmins = allUsers.filter((u) => {
+  // Check Invariant: Minimum 1 active Platform Owner / Super Admin
+  if (targetRoleId === 'platform_owner' || targetRoleId === 'super_admin') {
+    const activeOwnersOrAdmins = allUsers.filter((u) => {
       const uRoles = Array.isArray(u.assignedRoles) && u.assignedRoles.length > 0
         ? u.assignedRoles
         : (u.role ? [u.role] : []);
-      return u.status === 'active' && uRoles.includes('super_admin');
+      return (
+        u.status === 'active' &&
+        (uRoles.includes('platform_owner') || uRoles.includes('super_admin'))
+      );
     });
 
-    if (activeSuperAdmins.length <= 1 && activeSuperAdmins.some((u) => u.id === user.id)) {
+    if (
+      activeOwnersOrAdmins.length <= 1 &&
+      activeOwnersOrAdmins.some((u) => u.id === user.id)
+    ) {
       return {
         valid: false,
-        error: `Platform Safeguard Violation: Cannot revoke root privileges from ${user.name}. The platform requires at least one active Super-Admin for administrative continuity.`,
+        error: `Platform Safeguard Violation: Cannot revoke root privileges from ${user.name}. The platform requires at least one active Platform Owner / Super-Admin for administrative continuity.`,
       };
     }
   }

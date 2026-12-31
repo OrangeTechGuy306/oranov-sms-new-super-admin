@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { validateImportCommunicationPackage } from '@/lib/communications/exporter';
 import { Download, Upload, ShieldCheck, AlertCircle, CheckCircle2, FileText, Copy, Check } from 'lucide-react';

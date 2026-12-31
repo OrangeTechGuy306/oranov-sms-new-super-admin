@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useId, useRef, useState } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { SupportTicket, EscalationTargetTier, EscalationUrgency } from '@/lib/types/support-desk';
 import { X, ArrowUpRight, AlertTriangle, AlertCircle } from 'lucide-react';
 import { useDialogA11y } from '@/hooks/useDialogA11y';

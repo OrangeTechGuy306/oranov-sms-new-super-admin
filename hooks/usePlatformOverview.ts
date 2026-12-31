@@ -248,7 +248,7 @@ export function usePlatformOverview(): UsePlatformOverviewState {
 
     if (canOverview) {
       tasks.push(
-        platformService.getOverviewMetrics({ signal: controller.signal }).then(
+        platformService.getOverviewMetrics(reqOpts).then(
           (res) => applyPatch('overview', makeSection('success', res.data)),
           (err) => {
             const next = classifySettledError<PlatformOverviewMetricsDto>(err);

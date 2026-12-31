@@ -918,14 +918,18 @@ describe('Phase 87D — Super Admin Organization Details Read-Only Integration',
     // Bypass defective standalone /tenants/:tenantId/readiness endpoint
     assert.equal(hookSrc.includes('/readiness'), false);
 
-    // Dynamic navigation and honest unavailable states present
+    // Dynamic navigation, permission-gated SA-03 mutations, and honest unavailable states present
     assert.ok(liveViewSrc.includes('backUrl="/organizations"'));
-    assert.ok(liveViewSrc.includes('Feature Entitlements Unavailable'));
+    assert.ok(liveViewSrc.includes('TenantEntitlementsLivePanel'));
     assert.ok(liveViewSrc.includes('Tasks Unavailable'));
     assert.ok(liveViewSrc.includes('academicYearStartMonth'));
-    assert.ok(liveViewSrc.includes('Read-Only View'));
+    assert.ok(liveViewSrc.includes('permissions.canManageLifecycle'));
+    assert.ok(liveViewSrc.includes('permissions.canManageCampuses'));
+    assert.ok(liveViewSrc.includes('permissions.canUpdateOrganizations'));
+    assert.ok(liveViewSrc.includes('permissions.canCreateOrganizations'));
     assert.ok(pageSrc.includes('OrganizationDetailsClient'));
     assert.equal(pageSrc.includes('dynamicParams = false'), false);
+    assert.equal(pageSrc.includes('generateStaticParams'), false);
   });
 
   test('16. All 8 canonical institution types, 7 ownership types, and 12 lifecycle statuses map accurately', () => {

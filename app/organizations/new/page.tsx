@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { OrganizationCreationLiveView } from '@/components/organizations/OrganizationCreationLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';

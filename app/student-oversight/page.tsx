@@ -5,7 +5,8 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { platformService } from '@/lib/api/platformService';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
-import { getUserFriendlyPlatformError } from '@/lib/api/dataSource';
+import { getPlatformDataSourceMode, getUserFriendlyPlatformError } from '@/lib/api/dataSource';
+import { OversightDomainLiveView } from '@/components/oversight/OversightDomainLiveView';
 import {
   filterStudentOversightData,
   computeAggregatedStudentMetrics,
@@ -36,7 +37,7 @@ import {
 } from 'lucide-react';
 import { downloadStudentOversightReport } from '@/lib/utils/student-oversight-export';
 
-export default function StudentOversightPage() {
+function StudentOversightMockPage() {
   const { can } = usePlatformAuth();
   const canExport = can('oversight.students.export');
 
@@ -269,4 +270,14 @@ export default function StudentOversightPage() {
       />
     </div>
   );
+}
+
+export default function StudentOversightPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <StudentOversightMockPage />;
+  }
+  return <OversightDomainLiveView domain="students" />;
 }

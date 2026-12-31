@@ -173,6 +173,7 @@ interface ProvisioningDryRunPanelViewProps {
   organizationId: string;
   organizationName?: string;
   state: UseProvisioningDryRunResult;
+  staleReason?: string | null;
 }
 
 /**
@@ -183,6 +184,7 @@ export function ProvisioningDryRunPanelView({
   organizationId,
   organizationName,
   state,
+  staleReason = null,
 }: ProvisioningDryRunPanelViewProps) {
   const {
     isApiMode,
@@ -301,10 +303,23 @@ export function ProvisioningDryRunPanelView({
       {/* Error State (preserves prior result when a re-run fails) */}
       {error && permission.canExecute && (
         <AlertBanner
-          variant={error.kind === 'session_refreshed_retry' ? 'warning' : 'error'}
+          variant={
+            error.kind === 'session_refreshed_retry' || error.kind === 'csrf_error'
+              ? 'warning'
+              : 'error'
+          }
           title={error.title}
           action={
-            error.canManuallyRetry && !backendDenied && !isLoading ? (
+            error.kind === 'csrf_error' ? (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Refresh Page
+              </button>
+            ) : error.canManuallyRetry && !backendDenied && !isLoading ? (
               <button
                 type="button"
                 onClick={runPreview}
@@ -325,6 +340,28 @@ export function ProvisioningDryRunPanelView({
               </p>
             )}
           </div>
+        </AlertBanner>
+      )}
+
+      {/* Stale Preview Warning after subsequent local organization/onboarding mutations */}
+      {result && staleReason && !isLoading && (
+        <AlertBanner
+          variant="warning"
+          title="Readiness Preview May Be Stale"
+          action={
+            canRunPreview ? (
+              <button
+                type="button"
+                onClick={runPreview}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Re-run Preview
+              </button>
+            ) : undefined
+          }
+        >
+          <p>{staleReason}</p>
         </AlertBanner>
       )}
 
@@ -682,12 +719,21 @@ export function ProvisioningDryRunPanelView({
       )}
 
       {/* Explicit Mandatory Safety Disclosure */}
-      <div className="p-3.5 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/25 text-xs text-blue-900 dark:text-blue-200 space-y-1">
+      <div className="p-3.5 rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/25 text-xs text-blue-900 dark:text-blue-200 space-y-1.5">
         <p className="font-medium leading-relaxed">
           {DRY_RUN_SAFETY_NOTICE_PRIMARY}
         </p>
         <p className="leading-relaxed opacity-90">
           {DRY_RUN_SAFETY_NOTICE_SECONDARY}
+        </p>
+        <p className="leading-relaxed opacity-90">
+          Local provisioning scope: evaluates PostgreSQL application records
+          only (no Kubernetes clusters, cloud databases, DNS, TLS certificates,
+          storage buckets, external email accounts, or payment gateways). Note:
+          real provisioning Stage 4 enforces commercial separation (
+          <code className="font-mono">commercialSubscriptionCreated: false</code>
+          ) and does not create commercial billing profiles, even where older
+          backend dry-run assumption text states otherwise.
         </p>
       </div>
     </section>

@@ -62,6 +62,7 @@ export function getStatusBadgeVariant(status: string): {
 } {
   switch (status.toLowerCase()) {
     case 'active':
+    case 'accepted':
     case 'completed':
     case 'operational':
     case 'paid':
@@ -72,6 +73,7 @@ export function getStatusBadgeVariant(status: string): {
     case 'trialing':
     case 'onboarding_in_progress':
     case 'awaiting_activation':
+    case 'compensated':
     case 'simulated_in_progress':
       return { variant: 'info', label: capitalize(status.replace(/_/g, ' ')) };
     case 'verification_pending':
@@ -81,6 +83,7 @@ export function getStatusBadgeVariant(status: string): {
     case 'awaiting_configuration':
     case 'cancellation_pending':
     case 'in_progress':
+    case 'compensating':
     case 'past_due':
     case 'grace_period':
     case 'pending_payment':
@@ -97,6 +100,7 @@ export function getStatusBadgeVariant(status: string): {
     case 'canceled':
     case 'closed':
     case 'expired':
+    case 'revoked':
     case 'outage':
     case 'failed':
     case 'simulated_failed':

@@ -33,20 +33,23 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
 
       assert.equal(summary.userId, 'usr_super_01');
       assert.equal(summary.isSuperAdmin, true);
-      assert.equal(summary.totalPermissionCount, INITIAL_PLATFORM_PERMISSIONS.length);
+      assert.equal(
+        summary.totalPermissionCount,
+        INITIAL_PLATFORM_PERMISSIONS.filter((p) => !p.isDeprecated).length
+      );
       assert.equal(summary.invalidRoleReferences.length, 0);
       assert.equal(summary.invalidPermissionReferences.length, 0);
       assert.ok(summary.privilegedPermissions.length > 0);
     });
 
     test('deduplicates permissions granted across multiple assigned roles', () => {
-      // User with support_lead and custom_operations_intern
+      // User with support_lead and compliance_auditor
       const multiRoleUser: PlatformUser = {
         id: 'usr_test_multi',
         name: 'Multi Role Tester',
         email: 'multi.role@saas-platform.internal',
         role: 'support_lead',
-        assignedRoles: ['support_lead', 'custom_operations_intern'],
+        assignedRoles: ['support_lead', 'compliance_auditor'],
         status: 'active',
         createdAt: '2026-01-01T00:00:00Z',
         twoFactorEnabled: true,
@@ -58,7 +61,7 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
       assert.ok(summary.inheritedFrom['platform.overview.read']);
       assert.equal(summary.inheritedFrom['platform.overview.read'].length, 2);
       assert.ok(summary.inheritedFrom['platform.overview.read'].includes('support_lead'));
-      assert.ok(summary.inheritedFrom['platform.overview.read'].includes('custom_operations_intern'));
+      assert.ok(summary.inheritedFrom['platform.overview.read'].includes('compliance_auditor'));
 
       // Ensure effective permissions list contains no duplicate permission IDs
       const uniqueIds = new Set(summary.effectivePermissions.map((p) => p.id));
@@ -143,7 +146,7 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
 
       assert.equal(validation.valid, false);
       assert.ok(validation.error?.includes('Platform Safeguard Violation'));
-      assert.ok(validation.error?.includes('at least one active Super-Admin'));
+      assert.ok(validation.error?.includes('at least one active Platform Owner / Super-Admin'));
     });
 
     test('permits revoking super_admin if another active Super-Admin exists', () => {
@@ -269,13 +272,19 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
 
   describe('4. User-Role Assignment & Store Integration', () => {
     test('assigns multiple roles to platform administrator and logs audit event', () => {
+      store.createPlatformRole({
+        id: 'regional_support_helper',
+        name: 'Regional Support Helper',
+        description: 'Test custom role for multi-role provenance verification.',
+        permissions: ['platform.overview.read', 'organizations.read'],
+      });
       const user = store.getPlatformUsers().find((u) => u.id === 'usr_support_03')!;
-      const assignRes = store.assignRoleToUser(user.id, 'custom_operations_intern');
+      const assignRes = store.assignRoleToUser(user.id, 'regional_support_helper');
 
       assert.equal(assignRes.success, true);
 
       const updatedUser = store.getPlatformUsers().find((u) => u.id === user.id)!;
-      assert.ok(updatedUser.assignedRoles?.includes('custom_operations_intern'));
+      assert.ok(updatedUser.assignedRoles?.includes('regional_support_helper'));
       assert.ok(updatedUser.assignedRoles?.includes('support_lead'));
 
       // Check audit event
@@ -285,21 +294,36 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
     });
 
     test('removes role from user and updates provenance', () => {
+      store.createPlatformRole({
+        id: 'temp_contractor_role',
+        name: 'Temp Contractor Role',
+        description: 'Test custom role for revocation verification.',
+        permissions: ['organizations.read'],
+      });
       const tempUser = store.getPlatformUsers().find((u) => u.id === 'usr_temp_07')!;
-      assert.ok(tempUser.assignedRoles?.includes('custom_operations_intern'));
+      assert.equal(store.assignRoleToUser(tempUser.id, 'temp_contractor_role').success, true);
 
-      const removeRes = store.removeRoleFromUser(tempUser.id, 'custom_operations_intern');
+      const removeRes = store.removeRoleFromUser(tempUser.id, 'temp_contractor_role');
       assert.equal(removeRes.success, true);
 
       const updated = store.getPlatformUsers().find((u) => u.id === tempUser.id)!;
-      assert.equal(updated.assignedRoles?.includes('custom_operations_intern'), false);
+      assert.equal(updated.assignedRoles?.includes('temp_contractor_role'), false);
 
       const recentAudit = store.getAuditEvents().find((e) => e.action === 'PLATFORM_ROLE_REMOVED_FROM_USER');
       assert.ok(recentAudit);
     });
 
     test('prevents deleting a custom role while administrators are assigned to it', () => {
-      const deleteRes = store.deletePlatformRole('custom_operations_intern');
+      store.createPlatformRole({
+        id: 'assigned_custom_role',
+        name: 'Assigned Custom Role',
+        description: 'Test custom role assigned to prevent deletion.',
+        permissions: ['organizations.read'],
+      });
+      const tempUser = store.getPlatformUsers().find((u) => u.id === 'usr_temp_07')!;
+      assert.equal(store.assignRoleToUser(tempUser.id, 'assigned_custom_role').success, true);
+
+      const deleteRes = store.deletePlatformRole('assigned_custom_role');
       assert.equal(deleteRes.success, false);
       assert.ok(deleteRes.error?.includes('currently assigned to'));
     });
@@ -332,8 +356,9 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
       assert.equal(metrics.totalPlatformUsers, store.getPlatformUsers().length);
       assert.ok(metrics.activePlatformUsers >= 4);
       assert.ok(metrics.privilegedUsersCount >= 2);
-      assert.ok(metrics.totalRolesCount >= 6);
-      assert.ok(metrics.customRolesCount >= 1);
+      assert.equal(metrics.totalRolesCount, 9);
+      assert.equal(metrics.systemRolesCount, 9);
+      assert.equal(metrics.customRolesCount, 0);
       assert.equal(metrics.totalPermissionsCount, INITIAL_PLATFORM_PERMISSIONS.length);
       assert.equal(metrics.unmappedAssignmentsCount, 0);
     });
@@ -375,13 +400,19 @@ describe('Phase E-09.12: IAM, Platform Roles, Permissions & Access Governance En
     });
 
     test('filters roles by category (system vs custom)', () => {
+      store.createPlatformRole({
+        id: 'filter_test_custom',
+        name: 'Filter Test Custom',
+        description: 'Custom role created to verify category filtering.',
+        permissions: ['platform.overview.read'],
+      });
       const customRoles = filterPlatformRoles(store.getPlatformRoles(), {
         searchQuery: '',
         categoryFilter: 'custom',
         privilegeFilter: 'all',
       });
 
-      assert.ok(customRoles.length >= 1);
+      assert.equal(customRoles.length, 1);
       assert.ok(customRoles.every((r) => r.category === 'custom'));
     });
   });

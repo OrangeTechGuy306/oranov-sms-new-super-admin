@@ -2,7 +2,7 @@
 
 import React, { useMemo } from 'react';
 import Link from 'next/link';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { usePlatformOverview, type OverviewSectionStatus } from '@/hooks/usePlatformOverview';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
@@ -569,6 +569,7 @@ function PlatformOverviewLiveView() {
         queues={mappedQueues.queues}
         plans={plans.data ?? []}
         mode="live"
+        lastUpdatedAt={lastLoadedAt}
         queueStatusMap={queueStatusMap}
       />
 

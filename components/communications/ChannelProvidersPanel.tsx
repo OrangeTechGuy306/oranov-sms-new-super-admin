@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { ProviderRecord, ProviderConfigStatus, ProviderConnectionStatus, ProviderReadinessTier } from '@/lib/types/communications';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { formatDate } from '@/lib/utils/formatters';
 import {
   Server,

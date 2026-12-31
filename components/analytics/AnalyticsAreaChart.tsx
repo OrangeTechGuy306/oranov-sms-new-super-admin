@@ -12,6 +12,7 @@ interface AnalyticsAreaChartProps {
   color?: string; // e.g. '#3b82f6'
   gradientId?: string;
   height?: number;
+  valueFormatter?: (value: number) => string;
 }
 
 export function AnalyticsAreaChart({
@@ -22,7 +23,9 @@ export function AnalyticsAreaChart({
   color = '#3b82f6',
   gradientId = 'areaChartGrad',
   height = 220,
+  valueFormatter,
 }: AnalyticsAreaChartProps) {
+  const formatValue = valueFormatter ?? ((v: number) => v.toLocaleString());
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
 
@@ -39,7 +42,7 @@ export function AnalyticsAreaChart({
 
   // Chart coordinate calculations
   const width = 640;
-  const padding = { top: 20, right: 25, bottom: 35, left: 45 };
+  const padding = { top: 20, right: 25, bottom: 35, left: valueFormatter ? 72 : 45 };
   const chartWidth = width - padding.left - padding.right;
   const chartHeight = height - padding.top - padding.bottom;
 
@@ -103,7 +106,7 @@ export function AnalyticsAreaChart({
               {data.map((d, i) => (
                 <tr key={i} className="hover:bg-muted/20">
                   <td className="p-2 text-foreground font-medium">{d.label || d.date}</td>
-                  <td className="p-2 text-right font-mono font-bold text-primary">{d.value.toLocaleString()}</td>
+                  <td className="p-2 text-right font-mono font-bold text-primary">{formatValue(d.value)}</td>
                 </tr>
               ))}
             </tbody>
@@ -122,7 +125,6 @@ export function AnalyticsAreaChart({
             {/* Gridlines */}
             {[0, 0.25, 0.5, 0.75, 1].map((pct, idx) => {
               const y = padding.top + chartHeight * pct;
-              const valLabel = Math.round(maxVal - pct * range);
               return (
                 <g key={idx}>
                   <line
@@ -141,7 +143,7 @@ export function AnalyticsAreaChart({
                     textAnchor="end"
                     className="fill-muted-foreground font-mono"
                   >
-                    {valLabel}
+                    {formatValue(Math.round(maxVal - pct * range))}
                   </text>
                 </g>
               );
@@ -219,7 +221,7 @@ export function AnalyticsAreaChart({
             >
               <div className="font-bold text-foreground">{hoveredPoint.label || hoveredPoint.date}</div>
               <div className="text-primary font-mono font-bold">
-                {hoveredPoint.value.toLocaleString()} {unit}
+                {valueFormatter ? valueFormatter(hoveredPoint.value) : `${hoveredPoint.value.toLocaleString()} ${unit}`}
               </div>
             </div>
           )}

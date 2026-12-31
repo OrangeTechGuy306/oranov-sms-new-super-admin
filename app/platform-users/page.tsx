@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { PlatformUsersLiveView } from '@/components/iam/PlatformUsersLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { DataTable, Column } from '@/components/ui/DataTable';
@@ -45,6 +47,13 @@ import {
 } from 'lucide-react';
 
 export default function PlatformUsersPage() {
+  if (getPlatformDataSourceMode() === 'api') {
+    return <PlatformUsersLiveView />;
+  }
+  return <PlatformUsersMockView />;
+}
+
+function PlatformUsersMockView() {
   const { user: authUser, can } = usePlatformAuth();
   const canCreateUsers = can('iam.users.create');
   const canAssignRoles = can('iam.users.roles.assign');

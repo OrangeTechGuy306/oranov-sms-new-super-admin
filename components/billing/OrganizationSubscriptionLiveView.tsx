@@ -42,6 +42,7 @@ import {
   BillingReadOnlyNotice,
   BillingStatusBadge,
 } from "./BillingShared";
+import { SubscriptionLifecycleActionsPanel } from "./actions/SubscriptionActionsPanels";
 
 export function OrganizationSubscriptionLiveView({
   organizationId,
@@ -222,7 +223,7 @@ export function OrganizationSubscriptionLiveView({
         lastUpdatedAt={state.lastUpdatedAt}
         isRefreshing={state.isRefreshing}
         onRefresh={state.permitted ? state.refresh : undefined}
-        note="Read-only tenant subscription view — plan changes, renewals, add-on assignments, usage edits, and payment recording are disabled."
+        note="Strictly tenant-scoped live subscription view with permission-gated lifecycle controls. Online payment gateways remain disabled."
       />
 
       {!state.permitted || state.status === "forbidden" ? (
@@ -646,6 +647,11 @@ export function OrganizationSubscriptionLiveView({
               emptyMessage="No subscription lifecycle events recorded yet."
             />
           </section>
+
+          <SubscriptionLifecycleActionsPanel
+            tenantId={detail.tenantId}
+            onMutated={state.refresh}
+          />
         </div>
       )}
     </div>

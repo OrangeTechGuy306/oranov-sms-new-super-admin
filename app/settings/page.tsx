@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { PlatformSettingsLiveView } from '@/components/platform-config/PlatformSettingsLiveView';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { GlobalSettingsPanel } from '@/components/platform-config/GlobalSettingsPanel';
@@ -27,7 +29,7 @@ import {
   Lock
 } from 'lucide-react';
 
-export default function PlatformSettingsPage() {
+function PlatformSettingsMockWorkspace() {
   const {
     featureFlags,
     tenantOverrides,
@@ -171,5 +173,22 @@ export default function PlatformSettingsPage() {
         {activeTab === 'history' && <ConfigVersionHistoryPanel />}
       </div>
     </div>
+  );
+}
+
+export default function PlatformSettingsPage() {
+  const showMockWorkspace =
+    process.env.NODE_ENV !== 'production' && getPlatformDataSourceMode() !== 'api';
+
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-muted-foreground text-sm">
+          Loading platform settings workspace...
+        </div>
+      }
+    >
+      {showMockWorkspace ? <PlatformSettingsMockWorkspace /> : <PlatformSettingsLiveView />}
+    </Suspense>
   );
 }

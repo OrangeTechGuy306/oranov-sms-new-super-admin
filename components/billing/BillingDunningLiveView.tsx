@@ -36,6 +36,7 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import { BillingNotificationOutboxPanel } from "./actions/BillingOutboxAndAuditPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
@@ -394,6 +395,8 @@ export function BillingDunningLiveView() {
           />
         </div>
       )}
+
+      <BillingNotificationOutboxPanel />
     </div>
   );
 }

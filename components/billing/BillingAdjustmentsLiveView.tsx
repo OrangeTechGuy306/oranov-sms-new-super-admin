@@ -39,15 +39,21 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import {
+  AdjustmentDecisionPanel,
+  AdjustmentRequestActionBar,
+} from "./actions/RefundAdjustmentCreditActionsPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 function AdjustmentDetailModal({
   adjustment,
   onClose,
+  onChanged,
 }: {
   adjustment: AdjustmentRowViewModel;
   onClose: () => void;
+  onChanged?: () => void;
 }) {
   return (
     <Modal
@@ -121,6 +127,18 @@ function AdjustmentDetailModal({
             Reason / Description
           </span>
           <p className="text-foreground">{adjustment.reason || "—"}</p>
+        </div>
+        <div className="pt-3">
+          <AdjustmentDecisionPanel
+            adjustmentId={adjustment.id}
+            status={adjustment.status}
+            requestedBy={adjustment.requestedBy}
+            amountFormatted={adjustment.amount.formatted}
+            onCompleted={() => {
+              onChanged?.();
+              onClose();
+            }}
+          />
         </div>
       </div>
     </Modal>
@@ -316,23 +334,25 @@ export function BillingAdjustmentsLiveView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Billing Adjustments (Read-Only)"
-        description="Read-only invoice credit, debit, discount, write-off, and waiver adjustment records from GET /api/platform/v1/billing/adjustments."
+        title="Billing Adjustments"
+        description="Invoice credit, debit, discount, write-off, and waiver adjustment records with maker-checker approval workflows."
         backUrl="/subscriptions/invoices"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
         }
       />
 
       <SubscriptionNavTabs />
 
+      <AdjustmentRequestActionBar onChanged={adjustments.refresh} />
+
       <BillingReadOnlyNotice
         lastUpdatedAt={adjustments.lastUpdatedAt}
         isRefreshing={adjustments.isRefreshing}
         onRefresh={adjustments.permitted ? adjustments.refresh : undefined}
-        note="Strictly read-only — no adjustment creation, approval, rejection, or cancellation actions exist in Phase 87V."
+        note="Maker-checker separation of duties is enforced server-side: requesters cannot approve or reject their own adjustment."
       />
 
       {!adjustments.permitted || adjustments.status === "forbidden" ? (
@@ -519,6 +539,7 @@ export function BillingAdjustmentsLiveView() {
         <AdjustmentDetailModal
           adjustment={selectedAdjustment}
           onClose={() => setSelectedAdjustment(null)}
+          onChanged={adjustments.refresh}
         />
       )}
     </div>

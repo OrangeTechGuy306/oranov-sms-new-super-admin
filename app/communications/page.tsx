@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { CommunicationsLiveView } from '@/components/communications/CommunicationsLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { CommunicationsNotice } from '@/components/communications/CommunicationsNotice';
 import { OperationsOverviewPanel } from '@/components/communications/OperationsOverviewPanel';
 import { TemplateRegistryPanel } from '@/components/communications/TemplateRegistryPanel';
@@ -30,7 +32,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 
-export default function CommunicationsGovernancePage() {
+function CommunicationsMockWorkspace() {
   const {
     communicationTemplates,
     notificationPolicies,
@@ -159,5 +161,22 @@ export default function CommunicationsGovernancePage() {
         />
       )}
     </div>
+  );
+}
+
+export default function CommunicationsGovernancePage() {
+  const showMockWorkspace =
+    process.env.NODE_ENV !== 'production' && getPlatformDataSourceMode() !== 'api';
+
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-muted-foreground text-sm">
+          Loading communications workspace...
+        </div>
+      }
+    >
+      {showMockWorkspace ? <CommunicationsMockWorkspace /> : <CommunicationsLiveView />}
+    </Suspense>
   );
 }

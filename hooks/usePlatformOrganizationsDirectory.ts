@@ -206,6 +206,9 @@ export function usePlatformOrganizationsDirectory(): UsePlatformOrganizationsDir
     } else if (/^[A-Z]{2}$/.test(cleaned)) {
       setAppliedCountry(cleaned);
       setPageState(1);
+    } else {
+      setAppliedCountry('');
+      setPageState(1);
     }
   }, []);
 

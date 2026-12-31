@@ -175,9 +175,17 @@ export function ProvisioningExecutionConfirmDialogContent({
               entries) atomically in one transaction.
             </li>
             <li>
+              <strong>Local application provisioning only:</strong> Configures
+              PostgreSQL application records only. Does not provision external
+              cloud infrastructure (Kubernetes clusters, cloud databases, DNS
+              records, TLS certificates, storage buckets, external email
+              accounts, or payment gateway accounts).
+            </li>
+            <li>
               <strong>Owner invitation dispatch warning:</strong> Eligible
               pending owner invitations may be scheduled and dispatched by email
-              after the transaction commits.
+              after the transaction commits. Delivery is not guaranteed by this
+              operation.
             </li>
             <li>
               <strong>Commercial billing separation:</strong> Commercial
@@ -321,6 +329,7 @@ export interface ProvisioningExecutionPanelViewProps {
   persistedPlanId: string | null;
   persistedPlanName: string | null;
   previewResult: ProvisioningDryRunViewModel | null;
+  previewStaleReason?: string | null;
   state: UseProvisioningExecutionResult;
 }
 
@@ -338,6 +347,7 @@ export function ProvisioningExecutionPanelView({
   persistedPlanId,
   persistedPlanName,
   previewResult,
+  previewStaleReason = null,
   state,
 }: ProvisioningExecutionPanelViewProps) {
   const {
@@ -526,7 +536,8 @@ export function ProvisioningExecutionPanelView({
       {showExecuteAction &&
         gate.allowed &&
         phase === 'idle' &&
-        previewResult && (
+        previewResult &&
+        !previewStaleReason && (
           <div className="p-3.5 rounded-lg border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
             <CheckCircle
               className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400"
@@ -543,6 +554,19 @@ export function ProvisioningExecutionPanelView({
               informational only; the backend validates all conditions again.
             </p>
           </div>
+        )}
+
+      {/* Stale Preview Warning */}
+      {showExecuteAction &&
+        previewResult &&
+        previewStaleReason &&
+        phase === 'idle' && (
+          <AlertBanner variant="warning" title="Re-run Dry-Run Preview Recommended">
+            <p>
+              {previewStaleReason} Re-run the read-only preview above before
+              confirming real provisioning so findings reflect the latest state.
+            </p>
+          </AlertBanner>
         )}
 
       {/* Active Execution Progress */}
@@ -572,13 +596,22 @@ export function ProvisioningExecutionPanelView({
             variant={
               phase === 'conflict_blocked'
                 ? 'error'
-                : phase === 'uncertain'
+                : phase === 'uncertain' || error.kind === 'csrf_error'
                   ? 'warning'
                   : 'error'
             }
             title={error.title}
             action={
-              showVerificationControls ? (
+              error.kind === 'csrf_error' ? (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Refresh Page
+                </button>
+              ) : showVerificationControls ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1002,7 +1035,9 @@ export function ProvisioningExecutionPanelView({
           (enforced authoritatively by the backend). Idempotency keys are
           generated in memory with cryptographically secure randomness, sent
           only in the <code className="font-mono">Idempotency-Key</code> header,
-          and never persisted to browser storage or logs.
+          and never persisted to browser storage or logs. Local transactional
+          provisioning only — external cloud infrastructure, DNS, TLS, storage
+          buckets, and payment gateways are not provisioned by this action.
         </p>
       </div>
 

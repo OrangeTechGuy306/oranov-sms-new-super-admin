@@ -3,9 +3,11 @@
 import React, { useState, useTransition, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { IntegrationsLiveView } from '@/components/integrations/IntegrationsLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import {
   IntegrationRecord,
@@ -367,9 +369,12 @@ function IntegrationsGovernanceContent() {
 }
 
 export default function IntegrationsPage() {
+  const showMockWorkspace =
+    process.env.NODE_ENV !== 'production' && getPlatformDataSourceMode() !== 'api';
+
   return (
     <Suspense fallback={<div className="p-8 text-xs text-muted-foreground">Loading integrations governance console...</div>}>
-      <IntegrationsGovernanceContent />
+      {showMockWorkspace ? <IntegrationsGovernanceContent /> : <IntegrationsLiveView />}
     </Suspense>
   );
 }

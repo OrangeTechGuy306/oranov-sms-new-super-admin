@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { useOptionalPlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { Badge } from '@/components/ui/Badge';
 import { Organization, ProvisioningStatus } from '@/lib/types';
@@ -45,7 +45,7 @@ export function ReadinessAndProvisioningPanel({
 }: ReadinessAndProvisioningPanelProps) {
   const auth = useOptionalPlatformAuth();
   const canExecuteProvisioning = auth ? auth.can('organizations.lifecycle.manage') : true;
-  const canSimulateControls = auth ? auth.can('tenants.provisioning.simulate') : true;
+  const canSimulateControls = auth ? auth.can('tenants.provisioning.dry_run') : true;
   const {
     evaluateOrganizationReadiness,
     runSimulatedProvisioning,

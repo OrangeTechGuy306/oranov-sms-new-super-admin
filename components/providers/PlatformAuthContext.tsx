@@ -13,6 +13,7 @@ import React, {
 import type {
   PlatformAcceptInvitationPayload,
   PlatformAcceptInvitationResult,
+  PlatformAuthLogoutAllResult,
   PlatformAuthLogoutResult,
   PlatformAuthState,
   PlatformChangePasswordPayload,
@@ -22,6 +23,7 @@ import type {
   PlatformLoginCredentials,
   PlatformMfaEnrollmentConfirmResult,
   PlatformMfaEnrollmentInitResult,
+  PlatformMfaRegenerateCodesResult,
   PlatformResetPasswordPayload,
   PlatformResetPasswordResult,
   PlatformResetTokenVerification,
@@ -142,6 +144,11 @@ export interface PlatformAuthContextType {
     | { status: 'error'; error: string; errorCode?: string }
   >;
   logout: () => Promise<PlatformAuthLogoutResult>;
+  logoutAll: () => Promise<PlatformAuthLogoutAllResult>;
+  regenerateMfaRecoveryCodes: (payload: {
+    currentPassword: string;
+    code: string;
+  }) => Promise<PlatformMfaRegenerateCodesResult>;
   listActiveSessions: (
     query?: PlatformSessionsQuery
   ) => Promise<PlatformSessionsListResult>;
@@ -931,6 +938,67 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
     setAuthState('UNAUTHENTICATED');
   }, []);
 
+  const logoutAll = useCallback(async (): Promise<PlatformAuthLogoutAllResult> => {
+    const epoch = ++authEpochRef.current;
+    setIsLoading(true);
+    try {
+      const result = await platformAuthService.logoutAll();
+      if (epoch !== authEpochRef.current) {
+        return {
+          status: 'error',
+          backendRevoked: false,
+          error: 'Sign-out-all request was superseded.',
+          errorCode: 'REQUEST_CANCELLED',
+        };
+      }
+      if (result.status === 'logged_out_all') {
+        platformApiClient.resetAuthState();
+        setPendingTwoFactor(null);
+        setRestrictedAccount(null);
+        setPasswordChangeCompletedInFlow(false);
+        setMfaEnrollmentCompletedInFlow(false);
+        setExpiredEmail(null);
+        setLastLogoutReason('logout');
+        setSession(null);
+        setAuthError(null);
+        setAuthState('UNAUTHENTICATED');
+        return result;
+      }
+      if (result.status === 'session_expired') {
+        platformApiClient.resetAuthState();
+        handleSessionExpiredTransition(result.error);
+        return result;
+      }
+      return result;
+    } finally {
+      if (epoch === authEpochRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, [handleSessionExpiredTransition]);
+
+  const regenerateMfaRecoveryCodes = useCallback(
+    async (payload: {
+      currentPassword: string;
+      code: string;
+    }): Promise<PlatformMfaRegenerateCodesResult> => {
+      const epoch = authEpochRef.current;
+      const result = await platformAuthService.regenerateMfaRecoveryCodes(payload);
+      if (epoch !== authEpochRef.current) {
+        return {
+          status: 'error',
+          error: 'Recovery-code regeneration request was superseded.',
+          errorCode: 'REQUEST_CANCELLED',
+        };
+      }
+      if (result.status === 'session_expired') {
+        handleSessionExpiredTransition(result.error);
+      }
+      return result;
+    },
+    [handleSessionExpiredTransition]
+  );
+
   const listActiveSessions = useCallback(
     async (query?: PlatformSessionsQuery): Promise<PlatformSessionsListResult> => {
       const epoch = authEpochRef.current;
@@ -1135,6 +1203,8 @@ export function PlatformAuthProvider({ children }: { children: ReactNode }) {
         confirmMfaEnrollment,
         completeOnboardingVerification,
         logout,
+        logoutAll,
+        regenerateMfaRecoveryCodes,
         listActiveSessions,
         revokeActiveSession,
         revokeOtherActiveSessions,

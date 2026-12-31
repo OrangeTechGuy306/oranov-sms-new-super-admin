@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { AlertBanner } from '@/components/ui/AlertBanner';
+import { isPlatformCsrfErrorCode } from '@/lib/api/dataSource';
 import { OnboardingProgress } from './OnboardingProgress';
 import {
   buildOnboardingRedirectUrl,
@@ -51,6 +52,7 @@ export function PlatformChangePasswordForm({
   const [showConfirm, setShowConfirm] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{
     currentPassword?: string[];
     newPassword?: string[];
@@ -92,6 +94,7 @@ export function PlatformChangePasswordForm({
 
     setHasSubmitted(true);
     setErrorMessage(null);
+    setErrorCode(null);
     setFieldErrors({});
 
     if (!policy.valid) {
@@ -167,6 +170,7 @@ export function PlatformChangePasswordForm({
           confirmPassword: res.fieldErrors.confirmPassword,
         });
       }
+      setErrorCode(res.errorCode ?? null);
       setErrorMessage(res.error);
     } finally {
       submittingRef.current = false;
@@ -213,7 +217,30 @@ export function PlatformChangePasswordForm({
       </AlertBanner>
 
       {errorMessage && (
-        <AlertBanner variant="error" title="Password Update Failed">
+        <AlertBanner
+          variant="error"
+          title="Password Update Failed"
+          action={
+            isPlatformCsrfErrorCode(errorCode) ? (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                >
+                  Refresh Page
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                >
+                  Sign In Again
+                </button>
+              </div>
+            ) : undefined
+          }
+        >
           {errorMessage}
         </AlertBanner>
       )}

@@ -2,13 +2,21 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
   Globe,
+  KeyRound,
   Laptop,
+  Lock,
   LogOut,
   MonitorSmartphone,
   RefreshCw,
@@ -23,6 +31,11 @@ import { Badge } from '@/components/ui/Badge';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TableSkeleton } from '@/components/ui/LoadingSkeleton';
+import { isPlatformCsrfErrorCode } from '@/lib/api/dataSource';
+import {
+  formatRecoveryCodesDownloadText,
+  validateTotpSetupCode,
+} from '@/lib/auth/onboardingFlow';
 import {
   formatSessionRevocationReason,
   formatSessionTimestamp,
@@ -49,11 +62,12 @@ const FILTER_TABS: Array<{
 
 type FeedbackState =
   | { variant: 'success'; title: string; message: string }
-  | { variant: 'error'; title: string; message: string }
-  | { variant: 'warning'; title: string; message: string }
+  | { variant: 'error'; title: string; message: string; errorCode?: string }
+  | { variant: 'warning'; title: string; message: string; errorCode?: string }
   | null;
 
 export function PlatformActiveSessionsPanel() {
+  const router = useRouter();
   const {
     user,
     session,
@@ -62,6 +76,8 @@ export function PlatformActiveSessionsPanel() {
     listActiveSessions,
     revokeActiveSession,
     revokeOtherActiveSessions,
+    logoutAll,
+    regenerateMfaRecoveryCodes,
     isSimulatedAuth,
   } = usePlatformAuth();
 
@@ -87,9 +103,34 @@ export function PlatformActiveSessionsPanel() {
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [showRevokeOthersConfirm, setShowRevokeOthersConfirm] = useState(false);
   const [isBulkRevoking, setIsBulkRevoking] = useState(false);
+  const [showLogoutAllConfirm, setShowLogoutAllConfirm] = useState(false);
+  const [isLoggingOutAll, setIsLoggingOutAll] = useState(false);
+
+  // Ephemeral MFA recovery-code regeneration state (never written to browser storage).
+  const [showRegenForm, setShowRegenForm] = useState(false);
+  const [regenPassword, setRegenPassword] = useState('');
+  const [regenCode, setRegenCode] = useState('');
+  const [showRegenPassword, setShowRegenPassword] = useState(false);
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [regenError, setRegenError] = useState<string | null>(null);
+  const [regenErrorCode, setRegenErrorCode] = useState<string | null>(null);
+  const [regeneratedCodes, setRegeneratedCodes] = useState<string[] | null>(null);
+  const [copiedRegenCodes, setCopiedRegenCodes] = useState(false);
+  const [regenSavedAck, setRegenSavedAck] = useState(false);
 
   const fetchSeqRef = useRef(0);
   const actionLockRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      setRegenPassword('');
+      setRegenCode('');
+      setRegeneratedCodes(null);
+    };
+  }, []);
 
   const canManageOperators = hasAnyPermission([
     'iam.users.read',
@@ -273,6 +314,7 @@ export function PlatformActiveSessionsPanel() {
         variant: 'error',
         title: 'Revocation Failed',
         message: res.error || 'Unable to revoke the selected session.',
+        errorCode: res.errorCode,
       });
     } finally {
       actionLockRef.current = false;
@@ -327,11 +369,161 @@ export function PlatformActiveSessionsPanel() {
         variant: 'error',
         title: 'Action Failed',
         message: res.error || 'Unable to revoke other active sessions.',
+        errorCode: res.errorCode,
       });
     } finally {
       actionLockRef.current = false;
       setIsBulkRevoking(false);
     }
+  };
+
+  const handleConfirmLogoutAll = async () => {
+    if (actionLockRef.current) {
+      return;
+    }
+
+    actionLockRef.current = true;
+    setIsLoggingOutAll(true);
+    setFeedback(null);
+    try {
+      const res = await logoutAll();
+      if (res.status === 'logged_out_all') {
+        setShowLogoutAllConfirm(false);
+        router.replace('/login?reason=logout');
+        return;
+      }
+      if (res.status === 'session_expired') {
+        setShowLogoutAllConfirm(false);
+        return;
+      }
+      setShowLogoutAllConfirm(false);
+      setFeedback({
+        variant: 'error',
+        title: 'Sign Out All Failed',
+        message:
+          res.error || 'Unable to sign out from all devices. Your sessions may still be active.',
+        errorCode: res.errorCode,
+      });
+    } finally {
+      actionLockRef.current = false;
+      setIsLoggingOutAll(false);
+    }
+  };
+
+  const clearRegenSensitiveState = useCallback(() => {
+    setRegenPassword('');
+    setRegenCode('');
+    setShowRegenPassword(false);
+    setRegenError(null);
+    setRegenErrorCode(null);
+    setRegeneratedCodes(null);
+    setCopiedRegenCodes(false);
+    setRegenSavedAck(false);
+  }, []);
+
+  const handleRegenerateCodes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (actionLockRef.current || isRegenerating) {
+      return;
+    }
+
+    setRegenError(null);
+    setRegenErrorCode(null);
+
+    if (!regenPassword) {
+      setRegenError('Enter your current password to regenerate recovery codes.');
+      return;
+    }
+
+    const codeCheck = validateTotpSetupCode(regenCode);
+    if (!codeCheck.valid) {
+      setRegenError(codeCheck.error || 'Enter a valid 6-digit authenticator code.');
+      return;
+    }
+
+    actionLockRef.current = true;
+    setIsRegenerating(true);
+    try {
+      const res = await regenerateMfaRecoveryCodes({
+        currentPassword: regenPassword,
+        code: codeCheck.normalized,
+      });
+      if (!isMountedRef.current) return;
+
+      setRegenPassword('');
+      setRegenCode('');
+
+      if (res.status === 'regenerated') {
+        setRegeneratedCodes(res.recoveryCodes);
+        setRegenSavedAck(false);
+        setCopiedRegenCodes(false);
+        return;
+      }
+
+      if (res.status === 'session_expired') {
+        clearRegenSensitiveState();
+        return;
+      }
+
+      setRegenErrorCode('errorCode' in res ? res.errorCode ?? null : null);
+      setRegenError(res.error);
+    } finally {
+      actionLockRef.current = false;
+      if (isMountedRef.current) {
+        setIsRegenerating(false);
+      }
+    }
+  };
+
+  const handleCopyRegenCodes = async () => {
+    if (!regeneratedCodes || regeneratedCodes.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(regeneratedCodes.join('\n'));
+      setCopiedRegenCodes(true);
+      window.setTimeout(() => {
+        if (isMountedRef.current) setCopiedRegenCodes(false);
+      }, 2500);
+    } catch {
+      setCopiedRegenCodes(false);
+    }
+  };
+
+  const handleDownloadRegenCodes = () => {
+    if (!regeneratedCodes || regeneratedCodes.length === 0) return;
+    const content = formatRecoveryCodesDownloadText(regeneratedCodes, user?.email);
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = 'sms-platform-recovery-codes.txt';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+  };
+
+  const renderCsrfRecoveryAction = (errorCode?: string | null) => {
+    if (!isPlatformCsrfErrorCode(errorCode)) {
+      return undefined;
+    }
+    return (
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+          Refresh Page
+        </button>
+        <Link
+          href="/login?reason=expired"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+        >
+          Sign In Again
+        </Link>
+      </div>
+    );
   };
 
   const currentSessionItem = sessions.find((s) => s.isCurrent) ?? null;
@@ -438,13 +630,21 @@ export function PlatformActiveSessionsPanel() {
       )}
 
       {feedback?.variant === 'error' && (
-        <AlertBanner variant="error" title={feedback.title}>
+        <AlertBanner
+          variant="error"
+          title={feedback.title}
+          action={renderCsrfRecoveryAction(feedback.errorCode)}
+        >
           {feedback.message}
         </AlertBanner>
       )}
 
       {feedback?.variant === 'warning' && (
-        <AlertBanner variant="warning" title={feedback.title}>
+        <AlertBanner
+          variant="warning"
+          title={feedback.title}
+          action={renderCsrfRecoveryAction(feedback.errorCode)}
+        >
           {feedback.message}
         </AlertBanner>
       )}
@@ -495,11 +695,21 @@ export function PlatformActiveSessionsPanel() {
             <button
               type="button"
               onClick={() => setShowRevokeOthersConfirm(true)}
-              disabled={disableRevokeOthers}
+              disabled={disableRevokeOthers || isLoggingOutAll}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               {isBulkRevoking ? 'Revoking...' : 'Revoke All Other Sessions'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowLogoutAllConfirm(true)}
+              disabled={isLoading || isRefreshing || isBulkRevoking || isLoggingOutAll || Boolean(pendingSessionId)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              {isLoggingOutAll ? 'Signing Out...' : 'Sign Out All Devices'}
             </button>
           </div>
         </div>
@@ -769,6 +979,227 @@ export function PlatformActiveSessionsPanel() {
         </div>
       )}
 
+      {/* MFA Recovery Codes Regeneration (ephemeral only, never cached in storage) */}
+      {user?.twoFactorEnabled && !isSimulatedAuth && (
+        <section
+          aria-labelledby="mfa-recovery-codes-heading"
+          className="bg-card border border-border rounded-xl p-5 shadow-2xs space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-primary" aria-hidden="true" />
+                <h2
+                  id="mfa-recovery-codes-heading"
+                  className="text-sm font-semibold text-foreground"
+                >
+                  MFA Recovery Codes
+                </h2>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
+                Generate a fresh set of single-use backup codes for your authenticator app.
+                Regenerating recovery codes immediately invalidates all previously issued codes.
+              </p>
+            </div>
+            {!showRegenForm && !regeneratedCodes && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearRegenSensitiveState();
+                  setShowRegenForm(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-background text-foreground text-xs font-semibold hover:bg-muted transition-colors shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Regenerate Recovery Codes
+              </button>
+            )}
+          </div>
+
+          {regeneratedCodes && regeneratedCodes.length > 0 ? (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-4 space-y-3">
+              <AlertBanner variant="warning" title="Save Your New Recovery Codes Now">
+                All previous recovery codes are now invalid. These new single-use codes are shown
+                only once and are never saved in your browser.
+              </AlertBanner>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" aria-label="New recovery codes">
+                {regeneratedCodes.map((code) => (
+                  <div
+                    key={code}
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-center font-mono text-xs font-semibold tracking-wider text-foreground select-all"
+                  >
+                    {code}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyRegenCodes()}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-card text-foreground text-[11px] font-medium hover:bg-muted cursor-pointer"
+                >
+                  {copiedRegenCodes ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      Copy All
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadRegenCodes}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-card text-foreground text-[11px] font-medium hover:bg-muted cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Download .txt
+                </button>
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={regenSavedAck}
+                  onChange={(e) => setRegenSavedAck(e.target.checked)}
+                  className="mt-0.5 rounded border-input text-primary focus:ring-ring"
+                />
+                <span>I have saved these single-use recovery codes in a secure location.</span>
+              </label>
+
+              <button
+                type="button"
+                disabled={!regenSavedAck}
+                onClick={() => {
+                  clearRegenSensitiveState();
+                  setShowRegenForm(false);
+                }}
+                className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              >
+                Done &amp; Clear Codes
+              </button>
+            </div>
+          ) : showRegenForm ? (
+            <form
+              onSubmit={handleRegenerateCodes}
+              className="rounded-xl border border-border bg-muted/30 p-4 space-y-4 max-w-xl"
+              noValidate
+            >
+              <AlertBanner variant="warning" title="Invalidates Existing Codes">
+                Submitting this form permanently invalidates all previously issued MFA recovery
+                codes for your account.
+              </AlertBanner>
+
+              {regenError && (
+                <AlertBanner
+                  variant="error"
+                  title="Regeneration Failed"
+                  action={renderCsrfRecoveryAction(regenErrorCode)}
+                >
+                  {regenError}
+                </AlertBanner>
+              )}
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="regen-current-password"
+                  className="text-xs font-medium text-foreground block"
+                >
+                  Current Password
+                </label>
+                <div className="relative flex items-center">
+                  <Lock className="w-4 h-4 text-muted-foreground absolute left-3 pointer-events-none" aria-hidden="true" />
+                  <input
+                    id="regen-current-password"
+                    type={showRegenPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={regenPassword}
+                    onChange={(e) => {
+                      setRegenPassword(e.target.value);
+                      setRegenError(null);
+                    }}
+                    placeholder="Enter your current password"
+                    required
+                    className="w-full h-10 pl-9 pr-10 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegenPassword((prev) => !prev)}
+                    aria-pressed={showRegenPassword}
+                    aria-label={showRegenPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showRegenPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="regen-totp-code"
+                  className="text-xs font-medium text-foreground block"
+                >
+                  6-Digit Authenticator Code
+                </label>
+                <div className="relative flex items-center">
+                  <KeyRound className="w-4 h-4 text-muted-foreground absolute left-3 pointer-events-none" aria-hidden="true" />
+                  <input
+                    id="regen-totp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    spellCheck={false}
+                    maxLength={6}
+                    value={regenCode}
+                    onChange={(e) => {
+                      setRegenCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6));
+                      setRegenError(null);
+                    }}
+                    placeholder="123456"
+                    required
+                    className="w-full h-10 pl-9 pr-3 rounded-lg border border-input bg-background text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={isRegenerating}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${isRegenerating ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  {isRegenerating ? 'Generating...' : 'Generate New Recovery Codes'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRegenerating}
+                  onClick={() => {
+                    clearRegenSensitiveState();
+                    setShowRegenForm(false);
+                  }}
+                  className="inline-flex items-center px-3 py-2 rounded-lg border border-border bg-card text-foreground text-xs font-medium hover:bg-muted disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : null}
+        </section>
+      )}
+
       {/* Permission-gated link for operator directory */}
       {canManageOperators && (
         <div className="p-4 rounded-xl border border-border bg-muted/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
@@ -854,6 +1285,34 @@ export function PlatformActiveSessionsPanel() {
             </p>
             <p className="font-medium text-foreground">
               Your current session on this device will remain active.
+            </p>
+          </div>
+        }
+      />
+
+      {/* Sign Out All Devices Confirmation */}
+      <ConfirmDialog
+        isOpen={showLogoutAllConfirm}
+        onClose={() => {
+          if (!isLoggingOutAll) {
+            setShowLogoutAllConfirm(false);
+          }
+        }}
+        onConfirm={handleConfirmLogoutAll}
+        title="Sign Out From All Devices"
+        variant="danger"
+        confirmLabel="Sign Out All Devices"
+        disclaimer=""
+        isLoading={isLoggingOutAll}
+        description={
+          <div className="space-y-2">
+            <p>
+              Every active session for your platform operator account,{' '}
+              <strong className="text-foreground">including this current device</strong>, will be
+              revoked immediately.
+            </p>
+            <p className="text-muted-foreground">
+              You will be returned to the sign-in screen and must re-authenticate to continue.
             </p>
           </div>
         }

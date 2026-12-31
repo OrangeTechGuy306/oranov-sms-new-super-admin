@@ -56,15 +56,21 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import {
+  ManualBankSettlementAction,
+  NonGatewayPaymentActionsBar,
+} from "./actions/NonGatewayPaymentActionsPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 function PaymentDetailModal({
   paymentId,
   onClose,
+  onChanged,
 }: {
   paymentId: string;
   onClose: () => void;
+  onChanged?: () => void;
 }) {
   const detail = useBillingPaymentDetail(paymentId);
   const auth = useOptionalPlatformAuth();
@@ -82,10 +88,22 @@ function PaymentDetailModal({
           ? `Payment ${detail.data.payment.providerReference}`
           : "Payment Details"
       }
-      description="Sanitized read-only payment record from GET /api/platform/v1/billing/payments/:id"
+      description="Sanitized payment record from GET /api/platform/v1/billing/payments/:id"
       footer={
-        <div className="flex items-center justify-between gap-2 w-full">
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
           <div className="flex flex-wrap items-center gap-2">
+            {detail.data && (
+              <ManualBankSettlementAction
+                paymentId={detail.data.payment.id}
+                provider={detail.data.payment.provider}
+                status={detail.data.payment.status}
+                providerReference={detail.data.payment.providerReference}
+                onSettled={() => {
+                  detail.refresh();
+                  onChanged?.();
+                }}
+              />
+            )}
             {detail.data && canViewExceptionsPage && (
               <Link
                 href={`/subscriptions/exceptions?sourceResourceType=platform_payment&sourceResourceId=${encodeURIComponent(
@@ -760,6 +778,13 @@ export function PaymentsMonitoringLiveView() {
 
       <SubscriptionNavTabs />
 
+      <NonGatewayPaymentActionsBar
+        onChanged={() => {
+          payments.refresh();
+          summary.refresh();
+        }}
+      />
+
       <BillingReadOnlyNotice
         lastUpdatedAt={payments.lastUpdatedAt ?? summary.lastUpdatedAt}
         isRefreshing={payments.isRefreshing || summary.isRefreshing}
@@ -1256,6 +1281,10 @@ export function PaymentsMonitoringLiveView() {
         <PaymentDetailModal
           paymentId={selectedPaymentId}
           onClose={() => setSelectedPaymentId(null)}
+          onChanged={() => {
+            payments.refresh();
+            summary.refresh();
+          }}
         />
       )}
     </div>

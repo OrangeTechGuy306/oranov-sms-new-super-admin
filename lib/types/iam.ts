@@ -10,13 +10,21 @@
 
 export type PlatformPermissionAction =
   | 'read'
+  | 'view'
   | 'create'
   | 'update'
   | 'delete'
   | 'export'
   | 'manage'
   | 'approve'
-  | 'simulate';
+  | 'simulate'
+  | 'suspend'
+  | 'assign'
+  | 'toggle'
+  | 'escalate'
+  | 'request'
+  | 'use'
+  | 'review';
 
 export type PlatformPermissionDomain =
   | 'platform.overview'
@@ -29,8 +37,12 @@ export type PlatformPermissionDomain =
   | 'billing.monetization'
   | 'iam.users'
   | 'iam.roles'
+  | 'iam.invitations'
+  | 'iam.security'
   | 'audit.logs'
+  | 'privacy.platform'
   | 'system.operations'
+  | 'integrations.hub'
   | 'platform.settings'
   | 'support.operations'
   | 'operations.governance'
@@ -47,19 +59,34 @@ export interface PlatformPermission {
   riskLevel: PermissionRiskLevel;
   isPrivileged: boolean;
   isSystemManaged: boolean;
-  status: 'implemented' | 'planned';
+  isAssignable?: boolean;
+  isDeprecated?: boolean;
+  moduleId?: string;
+  resource?: string;
+  scope?: 'PLATFORM';
+  status: 'implemented' | 'planned' | 'deprecated';
 }
 
 export type PlatformRoleCategory = 'system' | 'custom';
 
 export interface PlatformRole {
   id: string;
+  roleUuid?: string;
   name: string;
   description: string;
   category: PlatformRoleCategory;
   isSystemManaged: boolean;
+  isSystemCritical?: boolean;
   isPrivileged: boolean;
+  isActive?: boolean;
+  rank?: number;
+  mfaRequired?: boolean;
+  parentRoleId?: string | null;
+  parentRoleKey?: string | null;
   permissions: string[]; // Permission IDs
+  directPermissions?: string[];
+  inheritedPermissions?: string[];
+  effectivePermissions?: string[];
   assignmentCount?: number;
   createdAt: string;
   updatedAt?: string;
@@ -73,6 +100,7 @@ export interface EffectivePermissionsSummary {
   assignedRoles: PlatformRole[];
   effectivePermissions: PlatformPermission[];
   privilegedPermissions: PlatformPermission[];
+  deprecatedPermissions?: PlatformPermission[];
   inheritedFrom: Record<string, string[]>; // permissionId -> roleIds
   invalidRoleReferences: string[];
   invalidPermissionReferences: string[];

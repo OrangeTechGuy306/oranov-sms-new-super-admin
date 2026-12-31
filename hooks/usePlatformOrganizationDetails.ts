@@ -227,6 +227,10 @@ export interface UsePlatformOrganizationDetailsResult {
   isValidId: boolean;
   permissions: {
     canReadOrganizations: boolean;
+    canUpdateOrganizations: boolean;
+    canCreateOrganizations: boolean;
+    canManageLifecycle: boolean;
+    canManageCampuses: boolean;
     canReadBilling: boolean;
     canReadSupportTickets: boolean;
     canReadExceptions: boolean;
@@ -245,6 +249,9 @@ export interface UsePlatformOrganizationDetailsResult {
   retryPlans: () => void;
   invoices: SectionState<OrganizationInvoiceItem[]>;
   provisioning: SectionState<OrganizationProvisioningViewModel | null>;
+  provisioningLatestJob: OrganizationProvisioningViewModel['latestJob'];
+  provisioningPage: number;
+  setProvisioningPage: (page: number) => void;
   lifecycleEvents: SectionState<OrganizationLifecycleEventItem[]>;
   ownerInvitations: SectionState<OrganizationOwnerInvitationItem[]>;
   registrationReview: SectionState<OrganizationRegistrationReviewItem | null>;
@@ -275,6 +282,10 @@ export function usePlatformOrganizationDetails(
   const canonicalId = isValidId ? organizationId.toLowerCase() : '';
 
   const canReadOrganizations = can('organizations.read');
+  const canUpdateOrganizations = can('organizations.update');
+  const canCreateOrganizations = can('organizations.create');
+  const canManageLifecycle = can('organizations.lifecycle.manage');
+  const canManageCampuses = can('tenants.campuses.manage');
   const canReadBilling = can('billing.subscriptions.read');
   const canReadSupportTickets = can('support.tickets.read');
   const canReadExceptions = can('operations.exceptions.read');
@@ -287,6 +298,22 @@ export function usePlatformOrganizationDetails(
     isApiMode && isAuthenticated && isValidId
       ? `${user?.id ?? 'anon'}:${canonicalId}:${permSignature}`
       : 'inactive';
+
+  const [provisioningPageState, setProvisioningPageState] = useState<{
+    scopeKey: string;
+    page: number;
+  }>({ scopeKey: 'inactive', page: 1 });
+  const provisioningPage =
+    provisioningPageState.scopeKey === scopeKey
+      ? provisioningPageState.page
+      : 1;
+  const setProvisioningPage = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.max(1, Math.floor(nextPage));
+      setProvisioningPageState({ scopeKey, page: clamped });
+    },
+    [scopeKey]
+  );
 
   const [nonces, setNonces] = useState({
     core: 0,
@@ -336,6 +363,8 @@ export function usePlatformOrganizationDetails(
         bump('core');
         bump('lifecycle');
         bump('provisioning');
+        bump('registration');
+        bump('invitations');
       }
       if (
         canReadBilling &&
@@ -544,16 +573,50 @@ export function usePlatformOrganizationDetails(
     enabled: coreReady,
     authorized: canReadOrganizations,
     scopeKey,
-    requestKey: `${scopeKey}:prov:${nonces.provisioning}`,
+    requestKey: `${scopeKey}:prov:${provisioningPage}:${nonces.provisioning}`,
     emptyValue: null,
     fetcher: (signal) =>
       platformService
         .getTenantProvisioningHistory(canonicalId, {
           signal,
+          params: {
+            page: provisioningPage,
+            limit: DETAIL_RELATED_LIST_LIMIT,
+            stageLogsLimit: 200,
+          },
           suppressForbiddenHandler: true,
         })
         .then((res) => mapProvisioningHistoryDto(res.data)),
   });
+
+  // Preserve page-1 latest job for Overview status summary while paginating history.
+  const [cachedLatestJob, setCachedLatestJob] = useState<{
+    scopeKey: string;
+    job: OrganizationProvisioningViewModel['latestJob'];
+  }>({ scopeKey: 'inactive', job: null });
+
+  useEffect(() => {
+    if (
+      provisioningPage === 1 &&
+      provisioningState.status === 'ready'
+    ) {
+      const handle = setTimeout(() => {
+        setCachedLatestJob({
+          scopeKey,
+          job: provisioningState.data?.latestJob ?? null,
+        });
+      }, 0);
+      return () => clearTimeout(handle);
+    }
+    return undefined;
+  }, [provisioningPage, provisioningState.status, provisioningState.data, scopeKey]);
+
+  const provisioningLatestJob =
+    provisioningPage === 1 && provisioningState.status === 'ready'
+      ? provisioningState.data?.latestJob ?? null
+      : cachedLatestJob.scopeKey === scopeKey
+        ? cachedLatestJob.job
+        : provisioningState.data?.latestJob ?? null;
 
   const lifecycleState = useScopedSection<OrganizationLifecycleEventItem[]>({
     enabled: coreReady,
@@ -572,7 +635,7 @@ export function usePlatformOrganizationDetails(
 
   // 3. Tab-scoped lazy resources (cached per scopeKey; least-privilege loading)
   const ownerInvitationsState = useScopedSection<OrganizationOwnerInvitationItem[]>({
-    enabled: coreReady && hasVisitedTab('profile'),
+    enabled: coreReady && (hasVisitedTab('profile') || hasVisitedTab('onboarding')),
     authorized: canReadOrganizations,
     scopeKey,
     requestKey: `${scopeKey}:inv:${nonces.invitations}`,
@@ -713,6 +776,10 @@ export function usePlatformOrganizationDetails(
     isValidId,
     permissions: {
       canReadOrganizations,
+      canUpdateOrganizations,
+      canCreateOrganizations,
+      canManageLifecycle,
+      canManageCampuses,
       canReadBilling,
       canReadSupportTickets,
       canReadExceptions,
@@ -745,6 +812,9 @@ export function usePlatformOrganizationDetails(
       ...provisioningState,
       retry: () => bump('provisioning'),
     },
+    provisioningLatestJob,
+    provisioningPage,
+    setProvisioningPage,
     lifecycleEvents: {
       ...lifecycleState,
       retry: () => bump('lifecycle'),

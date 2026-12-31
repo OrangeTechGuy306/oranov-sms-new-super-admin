@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CommunicationTemplate, ChannelType, TemplateStatus } from '@/lib/types/communications';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { TemplateEditorModal } from './TemplateEditorModal';
 import { TemplatePreviewModal } from './TemplatePreviewModal';
 import { TemplateVersionHistoryModal } from './TemplateVersionHistoryModal';

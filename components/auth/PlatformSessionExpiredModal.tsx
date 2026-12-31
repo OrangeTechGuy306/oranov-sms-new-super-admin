@@ -6,6 +6,7 @@ import { ShieldAlert, ArrowRight, Eye, EyeOff, Lock } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { isPlatformCsrfErrorCode } from '@/lib/api/dataSource';
 import { buildOnboardingRedirectUrl } from '@/lib/auth/onboardingFlow';
 import { isPlatformMockAuthEnabled } from '@/lib/auth/platformAuthConfig';
 import { getSafePlatformReturnUrl } from '@/lib/auth/urlSecurity';
@@ -31,6 +32,7 @@ export function PlatformSessionExpiredModal({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
 
   const targetEmail = expiredEmail || user?.email || '';
 
@@ -45,6 +47,7 @@ export function PlatformSessionExpiredModal({
     }
 
     setError(null);
+    setErrorCode(null);
     const res = await initiateLogin({
       email: targetEmail,
       password,
@@ -68,6 +71,7 @@ export function PlatformSessionExpiredModal({
       return;
     }
 
+    setErrorCode(res.errorCode ?? null);
     setError(res.error || 'Failed to verify credentials.');
   };
 
@@ -112,7 +116,30 @@ export function PlatformSessionExpiredModal({
         </AlertBanner>
 
         {error && (
-          <AlertBanner variant="error" title="Authentication Failed">
+          <AlertBanner
+            variant="error"
+            title="Authentication Failed"
+            action={
+              isPlatformCsrfErrorCode(errorCode) ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                  >
+                    Refresh Page
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignInAnotherAccount()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                  >
+                    Sign In Again
+                  </button>
+                </div>
+              ) : undefined
+            }
+          >
             {error}
           </AlertBanner>
         )}

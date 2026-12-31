@@ -4,12 +4,15 @@
  * They are strictly separate from school-level tenant roles (Principals, Teachers, Students, Parents).
  */
 
-export type PlatformRoleKey = 
-  | 'super_admin' 
-  | 'platform_operator' 
-  | 'support_lead' 
-  | 'compliance_auditor'
+export type PlatformRoleKey =
+  | 'platform_owner'
+  | 'super_admin'
+  | 'operations_manager'
+  | 'platform_operator'
+  | 'technical_operator'
+  | 'support_lead'
   | 'billing_admin'
+  | 'compliance_auditor'
   | 'readonly_auditor'
   | (string & {});
 

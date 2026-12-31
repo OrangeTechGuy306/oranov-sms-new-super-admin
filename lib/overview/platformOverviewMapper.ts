@@ -695,7 +695,7 @@ export function mapOperationalQueuesFromApi(params: {
         createdAt: exc.createdAt,
         updatedAt: exc.updatedAt,
         actionLabel: 'Inspect Exception',
-        href: `/exceptions`,
+        href: `/exceptions?search=${encodeURIComponent(exc.exceptionCode)}`,
       });
     }
     if (exceptions.length >= OVERVIEW_LIST_FETCH_LIMIT) {
@@ -787,9 +787,13 @@ export function mapOperationalQueuesFromApi(params: {
   }
 
   if (approvals) {
+    let infoRequestedCount = 0;
     for (const apr of approvals) {
       if (!OPEN_APPROVAL_STATUSES.has(apr.status.toUpperCase())) {
         continue;
+      }
+      if (apr.status.toUpperCase() === 'INFO_REQUESTED') {
+        infoRequestedCount += 1;
       }
       const org = apr.tenantId ? orgById.get(apr.tenantId) : undefined;
       queues.administrative_approvals.push({
@@ -815,6 +819,9 @@ export function mapOperationalQueuesFromApi(params: {
     }
     if (approvals.length >= OVERVIEW_LIST_FETCH_LIMIT) {
       truncatedByQueue.administrative_approvals = true;
+    }
+    if (infoRequestedCount > 0) {
+      sourceNotes.administrative_approvals = `${infoRequestedCount} INFO_REQUESTED approval(s) shown here are excluded from the monitoring health summary badge count by the backend (TD-SA08-002).`;
     }
   }
 

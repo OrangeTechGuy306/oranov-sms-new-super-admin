@@ -22,6 +22,8 @@ import {
   BillingReadOnlyNotice,
   BillingStatusBadge,
 } from "./BillingShared";
+import { SubscriptionLifecycleActionsPanel } from "./actions/SubscriptionActionsPanels";
+import { FinancialAuditTrailPanel } from "./actions/BillingOutboxAndAuditPanels";
 
 export function SubscriptionDetailLiveView({
   subscriptionId,
@@ -34,11 +36,11 @@ export function SubscriptionDetailLiveView({
     <div className="space-y-6">
       <PageHeader
         title="Subscription Details"
-        description="Read-only commercial profile, effective subscription state, assigned add-ons, and sanitized history."
+        description="Commercial profile, effective subscription state, assigned add-ons, lifecycle controls, and financial audit history."
         backUrl="/subscriptions"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
         }
         actions={
@@ -60,7 +62,7 @@ export function SubscriptionDetailLiveView({
         lastUpdatedAt={detail.lastUpdatedAt}
         isRefreshing={detail.isRefreshing}
         onRefresh={detail.permitted ? detail.refresh : undefined}
-        note="Read-only detail view backed by GET /api/platform/v1/subscriptions/:tenantId. Internal metadata and mutation controls are excluded."
+        note="Live detail view backed by GET /api/platform/v1/subscriptions/:tenantId with permission-gated lifecycle controls (online gateways disabled)."
       />
 
       {detail.status === "forbidden" ? (
@@ -460,6 +462,17 @@ export function SubscriptionDetailLiveView({
               </div>
             )}
           </section>
+
+          <SubscriptionLifecycleActionsPanel
+            tenantId={detail.data.tenantId}
+            onMutated={detail.refresh}
+          />
+
+          <FinancialAuditTrailPanel
+            tenantId={detail.data.tenantId}
+            defaultResourceType="tenant_subscription"
+            title="Tenant Financial Audit Trail"
+          />
         </div>
       )}
     </div>

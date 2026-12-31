@@ -43,15 +43,21 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import {
+  RefundDecisionAndResolutionPanel,
+  RefundRequestActionBar,
+} from "./actions/RefundAdjustmentCreditActionsPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 function RefundDetailModal({
   refund,
   onClose,
+  onChanged,
 }: {
   refund: RefundRowViewModel;
   onClose: () => void;
+  onChanged?: () => void;
 }) {
   return (
     <Modal
@@ -158,6 +164,18 @@ function RefundDetailModal({
             </div>
           )}
         </div>
+
+        <RefundDecisionAndResolutionPanel
+          refundId={refund.id}
+          status={refund.status}
+          provider={refund.provider}
+          requestedBy={refund.requestedBy}
+          amountFormatted={refund.amount.formatted}
+          onCompleted={() => {
+            onChanged?.();
+            onClose();
+          }}
+        />
       </div>
     </Modal>
   );
@@ -356,23 +374,25 @@ export function BillingRefundsLiveView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Refund Monitoring (Read-Only)"
-        description="Read-only visibility into refund requests and processing outcomes from GET /api/platform/v1/billing/refunds."
+        title="Refunds & Dual-Approval Workflows"
+        description="Refund monitoring, idempotent refund requests, dual-approval decisions, and manual resolution controls from /api/platform/v1/billing/refunds."
         backUrl="/subscriptions/payments"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
         }
       />
 
       <SubscriptionNavTabs />
 
+      <RefundRequestActionBar onChanged={refunds.refresh} />
+
       <BillingReadOnlyNotice
         lastUpdatedAt={refunds.lastUpdatedAt}
         isRefreshing={refunds.isRefreshing}
         onRefresh={refunds.permitted ? refunds.refresh : undefined}
-        note="Strictly read-only — no refund request, approval, rejection, cancellation, or retry controls exist in Phase 87V."
+        note="Dual approval (2 distinct approvers) and mandatory credit-note issuance are enforced server-side. Online gateway refund execution remains disabled."
       />
 
       {!refunds.permitted || refunds.status === "forbidden" ? (
@@ -566,6 +586,7 @@ export function BillingRefundsLiveView() {
         <RefundDetailModal
           refund={selectedRefund}
           onClose={() => setSelectedRefund(null)}
+          onChanged={refunds.refresh}
         />
       )}
     </div>

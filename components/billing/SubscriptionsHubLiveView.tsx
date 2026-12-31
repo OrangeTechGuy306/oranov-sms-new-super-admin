@@ -39,6 +39,8 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import { CreateSubscriptionAction } from "./actions/SubscriptionActionsPanels";
+import { FinancialAuditTrailPanel } from "./actions/BillingOutboxAndAuditPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 200] as const;
 
@@ -225,11 +227,16 @@ export function SubscriptionsHubLiveView() {
     <div className="space-y-6">
       <PageHeader
         title="Billing Overview & Subscriptions Hub"
-        description="Read-only multi-currency billing telemetry and paginated tenant subscription profiles backed by live platform APIs."
+        description="Multi-currency billing telemetry, paginated tenant subscription profiles, and permission-gated subscription creation backed by live platform APIs."
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
+        }
+        actions={
+          <CreateSubscriptionAction
+            onSuccess={() => handleRefreshAll()}
+          />
         }
       />
 
@@ -241,6 +248,7 @@ export function SubscriptionsHubLiveView() {
         }
         isRefreshing={overview.isRefreshing || subscriptions.isRefreshing}
         onRefresh={handleRefreshAll}
+        note="Live platform data with permission-gated non-gateway operations. Online payment gateways (Paystack, Flutterwave, Stripe) remain disabled."
       />
 
       {/* Section 1: Multi-Currency Billing Overview */}
@@ -458,6 +466,11 @@ export function SubscriptionsHubLiveView() {
           </div>
         )}
       </section>
+
+      <FinancialAuditTrailPanel
+        defaultResourceType="tenant_subscription"
+        title="Financial Audit Trail (Subscriptions, Invoices & Payments)"
+      />
     </div>
   );
 }

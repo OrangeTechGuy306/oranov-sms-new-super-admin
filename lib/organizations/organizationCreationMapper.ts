@@ -762,7 +762,8 @@ export function deriveSubscriptionSetupPresentation(input: {
     typeof input.subscriptionSetupStatus === 'string'
       ? input.subscriptionSetupStatus.trim().toUpperCase()
       : '';
-  const planId = input.planId.trim() || 'plan_starter';
+  const planId = input.planId.trim();
+  const planDisplay = planId || 'Unassigned (plan metadata missing)';
 
   if (created === false && rawStatus === 'PENDING_COMMERCIAL_SETUP') {
     return {
@@ -776,7 +777,7 @@ export function deriveSubscriptionSetupPresentation(input: {
       isCommerciallyActivated: false,
       isTrialing: false,
       isPendingCommercialSetup: true,
-      explanation: `The organization was created with baseline provisioning plan ID (${planId}) for platform entitlement and RBAC purposes only. No commercial subscription record, billing cycle, trial, or invoice was created — commercial subscription setup remains outstanding.`,
+      explanation: `The organization was created with baseline provisioning plan ID (${planDisplay}) for platform entitlement and RBAC purposes only. No commercial subscription record, billing cycle, trial, or invoice was created — commercial subscription setup remains outstanding.`,
     };
   }
 
@@ -792,7 +793,7 @@ export function deriveSubscriptionSetupPresentation(input: {
       isCommerciallyActivated: true,
       isTrialing: false,
       isPendingCommercialSetup: false,
-      explanation: `The backend confirmed that a commercial subscription record was created and marked commercially active for plan ID (${planId}).`,
+      explanation: `The backend confirmed that a commercial subscription record was created and marked commercially active for plan ID (${planDisplay}).`,
     };
   }
 
@@ -808,7 +809,7 @@ export function deriveSubscriptionSetupPresentation(input: {
       isCommerciallyActivated: false,
       isTrialing: true,
       isPendingCommercialSetup: false,
-      explanation: `The backend confirmed that a commercial subscription record was created in trialing state for plan ID (${planId}). Paid commercial activation has not occurred yet.`,
+      explanation: `The backend confirmed that a commercial subscription record was created in trialing state for plan ID (${planDisplay}). Paid commercial activation has not occurred yet.`,
     };
   }
 
@@ -824,7 +825,7 @@ export function deriveSubscriptionSetupPresentation(input: {
       isCommerciallyActivated: false,
       isTrialing: false,
       isPendingCommercialSetup: true,
-      explanation: `The backend reported a commercial subscription record with setup still pending for plan ID (${planId}). Do not treat this organization as paid, trialing, billing-active, or commercially activated until verified in Subscriptions.`,
+      explanation: `The backend reported a commercial subscription record with setup still pending for plan ID (${planDisplay}). Do not treat this organization as paid, trialing, billing-active, or commercially activated until verified in Subscriptions.`,
     };
   }
 
@@ -839,7 +840,7 @@ export function deriveSubscriptionSetupPresentation(input: {
     isCommerciallyActivated: false,
     isTrialing: false,
     isPendingCommercialSetup: false,
-    explanation: `The backend returned an unconfirmed or unexpected commercial subscription setup state for plan ID (${planId}). Do not treat this organization as paid, subscribed, trialing, billing-active, or commercially activated — verify commercial setup in Subscriptions.`,
+    explanation: `The backend returned an unconfirmed or unexpected commercial subscription setup state for plan ID (${planDisplay}). Do not treat this organization as paid, subscribed, trialing, billing-active, or commercially activated — verify commercial setup in Subscriptions.`,
   };
 }
 

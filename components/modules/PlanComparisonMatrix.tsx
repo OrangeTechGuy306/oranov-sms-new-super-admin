@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { TenantModuleDefinition } from '@/lib/modules/types';
 import { CATEGORY_METADATA } from '@/lib/modules/registry-data';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import {
   generatePlanComparisonRowsFromRegistry,
   type PlanComparisonRow,

@@ -1,8 +1,4 @@
 import { z } from "zod";
-import { platformStore } from "@/lib/data/platform-store";
-import { INITIAL_STUDENT_OVERSIGHT_DATA } from "@/lib/data/student-oversight-fixtures";
-import { INITIAL_ACADEMIC_OVERSIGHT_DATA } from "@/lib/data/academic-oversight-fixtures";
-import { INITIAL_EXAM_GOVERNANCE_DATA } from "@/lib/data/examination-governance-fixtures";
 import type { Organization } from "@/lib/types/organizations";
 import type { SubscriptionPlan } from "@/lib/types/subscriptions";
 import type { OrganizationStudentOversight } from "@/lib/types/student-oversight";
@@ -11,7 +7,9 @@ import type { OrganizationExamGovernance } from "@/lib/types/examination-governa
 import {
   academicOversightRecordSchema,
   createPlatformOrganizationRequestSchema,
+  createPlatformCampusRequestSchema,
   createPlatformOrganizationResponseSchema,
+  decideRegistrationReviewRequestSchema,
   examGovernanceRecordSchema,
   generateInvoiceInputSchema,
   organizationSchema,
@@ -20,10 +18,12 @@ import {
   platformAuditExportReceiptSchema,
   platformAuditLogItemSchema,
   platformBillingInvoiceListItemSchema,
+  platformCampusRecordSchema,
   platformItemsEnvelopeSchema,
   platformOperationalExceptionItemSchema,
   platformOrganizationDetailSchema,
   platformOrganizationOwnerInvitationSchema,
+  platformOrganizationRecordSchema,
   platformOrganizationSummarySchema,
   platformOverviewMetricsSchema,
   platformOversightAcademicsAggregateSchema,
@@ -34,6 +34,9 @@ import {
   provisioningDryRunRequestSchema,
   executeTenantProvisioningRequestSchema,
   platformRegistrationReviewItemSchema,
+  platformRegistrationReviewRecordSchema,
+  resendOwnerInvitationRequestSchema,
+  revokeOwnerInvitationRequestSchema,
   platformSettingSchema,
   platformSubscriptionListItemSchema,
   platformSupportTicketListItemSchema,
@@ -43,12 +46,17 @@ import {
   platformUserSummarySchema,
   studentOversightRecordSchema,
   subscriptionPlanSchema,
+  transitionOrganizationLifecycleRequestSchema,
+  updatePlatformOrganizationMetadataRequestSchema,
+  upsertRegistrationReviewRequestSchema,
   validateApiResponse,
   validateProvisioningDryRunResponse,
   validateProvisioningExecutionResponse,
   validateRequestPayload,
+  type CreatePlatformCampusRequest,
   type CreatePlatformOrganizationRequest,
   type CreatePlatformOrganizationResponseDto,
+  type DecideRegistrationReviewRequest,
   type GenerateInvoiceInput,
   type PlatformAnalyticsDto,
   type PlatformApiResponse,
@@ -56,9 +64,11 @@ import {
   type PlatformAuditExportReceiptDto,
   type PlatformAuditLogItemDto,
   type PlatformBillingInvoiceListItemDto,
+  type PlatformCampusRecordDto,
   type PlatformOperationalExceptionItemDto,
   type PlatformOrganizationDetailDto,
   type PlatformOrganizationOwnerInvitationDto,
+  type PlatformOrganizationRecordDto,
   type PlatformOrganizationSummaryDto,
   type PlatformOverviewMetricsDto,
   type PlatformOversightAcademicsAggregateDto,
@@ -70,6 +80,9 @@ import {
   type ProvisioningDryRunResponseDto,
   type ProvisioningExecutionResponseDto,
   type PlatformRegistrationReviewItemDto,
+  type PlatformRegistrationReviewRecordDto,
+  type ResendOwnerInvitationRequest,
+  type RevokeOwnerInvitationRequest,
   type PlatformSettingDto,
   type PlatformSubscriptionListItemDto,
   type PlatformSupportTicketListItemDto,
@@ -77,6 +90,9 @@ import {
   type PlatformTenantLifecycleEventDto,
   type PlatformTenantSubscriptionDetailDto,
   type PlatformUserSummaryDto,
+  type TransitionOrganizationLifecycleRequest,
+  type UpdatePlatformOrganizationMetadataRequest,
+  type UpsertRegistrationReviewRequest,
 } from "./contracts";
 import {
   executePlatformAdapter,
@@ -91,6 +107,14 @@ import {
   type PlatformRequestOptions,
 } from "./platformApiClient";
 import { PlatformApiError } from "./dataSource";
+import {
+  createAuditExportRequestSchema,
+  createAuditExportResponseSchema,
+  platformAuditServerExportQuerySchema,
+  type CreateAuditExportRequestInput,
+  type CreateAuditExportResponseDto,
+  type PlatformAuditServerExportQuery,
+} from "@/lib/audit/auditManagement";
 import {
   buildPlatformListQuery,
   platformQueryInvalidator,
@@ -144,8 +168,9 @@ export interface ListPlatformInvoicesQuery extends PlatformListQueryInput {
   tenantId?: string;
 }
 
-export interface ListPlatformRegistrationsQuery extends PlatformListQueryInput {
+export interface ListPlatformRegistrationsQuery {
   tenantId?: string;
+  status?: string;
 }
 
 export const platformService = {
@@ -161,7 +186,13 @@ export const platformService = {
     return executePlatformAdapter({
       operation: "platformService.listOrganizations",
       remote: () => platformApiClient.get<Organization[]>("/organizations"),
-      mock: () => platformStore.getOrganizations(),
+      mock: async () => {
+        if (process.env.NODE_ENV === "production") {
+          throw new PlatformApiError("Mock store is disabled in production mode.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const { platformStore } = await import("@/lib/data/platform-store");
+        return platformStore.getOrganizations();
+      },
       responseSchema: z.array(organizationSchema) as unknown as z.ZodType<Organization[]>,
     });
   },
@@ -170,7 +201,13 @@ export const platformService = {
     return executePlatformAdapter({
       operation: "platformService.listPlans",
       remote: () => platformApiClient.get<SubscriptionPlan[]>("/plans"),
-      mock: () => platformStore.getPlans(),
+      mock: async () => {
+        if (process.env.NODE_ENV === "production") {
+          throw new PlatformApiError("Mock store is disabled in production mode.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const { platformStore } = await import("@/lib/data/platform-store");
+        return platformStore.getPlans();
+      },
       responseSchema: z.array(subscriptionPlanSchema) as unknown as z.ZodType<SubscriptionPlan[]>,
     });
   },
@@ -184,7 +221,15 @@ export const platformService = {
         platformApiClient.get<OrganizationStudentOversight[]>(
           "/oversight/students"
         ),
-      mock: () => INITIAL_STUDENT_OVERSIGHT_DATA,
+      mock: async () => {
+        if (process.env.NODE_ENV === "production") {
+          throw new PlatformApiError("Mock fixtures are disabled in production mode.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const { INITIAL_STUDENT_OVERSIGHT_DATA } = await import(
+          "@/lib/data/student-oversight-fixtures"
+        );
+        return INITIAL_STUDENT_OVERSIGHT_DATA;
+      },
       responseSchema: z.array(studentOversightRecordSchema) as unknown as z.ZodType<
         OrganizationStudentOversight[]
       >,
@@ -200,7 +245,15 @@ export const platformService = {
         platformApiClient.get<OrganizationAcademicOversight[]>(
           "/oversight/academics"
         ),
-      mock: () => INITIAL_ACADEMIC_OVERSIGHT_DATA,
+      mock: async () => {
+        if (process.env.NODE_ENV === "production") {
+          throw new PlatformApiError("Mock fixtures are disabled in production mode.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const { INITIAL_ACADEMIC_OVERSIGHT_DATA } = await import(
+          "@/lib/data/academic-oversight-fixtures"
+        );
+        return INITIAL_ACADEMIC_OVERSIGHT_DATA;
+      },
       responseSchema: z.array(academicOversightRecordSchema) as unknown as z.ZodType<
         OrganizationAcademicOversight[]
       >,
@@ -216,7 +269,15 @@ export const platformService = {
         platformApiClient.get<OrganizationExamGovernance[]>(
           "/oversight/examinations"
         ),
-      mock: () => INITIAL_EXAM_GOVERNANCE_DATA,
+      mock: async () => {
+        if (process.env.NODE_ENV === "production") {
+          throw new PlatformApiError("Mock fixtures are disabled in production mode.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const { INITIAL_EXAM_GOVERNANCE_DATA } = await import(
+          "@/lib/data/examination-governance-fixtures"
+        );
+        return INITIAL_EXAM_GOVERNANCE_DATA;
+      },
       responseSchema: z.array(examGovernanceRecordSchema) as unknown as z.ZodType<
         OrganizationExamGovernance[]
       >,
@@ -246,7 +307,11 @@ export const platformService = {
             params: { ...params, ...options?.params },
           }
         ),
-      mock: () => {
+      mock: async () => {
+        if (process.env.NODE_ENV === "production") {
+          throw new PlatformApiError("Mock store is disabled in production mode.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const { platformStore } = await import("@/lib/data/platform-store");
         const all = platformStore.getOrganizations();
         const page = Number(params.page ?? 1);
         const limit = Number(params.limit ?? 25);
@@ -362,6 +427,105 @@ export const platformService = {
       response,
       "platformService.listOrganizationOwnerInvitations"
     );
+  },
+
+  /**
+   * Re-issues / resends an organization owner invitation via
+   * `POST /api/platform/v1/organizations/:organizationId/owner-invitations/resend`.
+   *
+   * - Requires `organizations.lifecycle.manage` (enforced server-side).
+   * - Backend does NOT implement idempotency keys on this route; disables
+   *   retries and post-401 replay so timeouts never silently reissue a second
+   *   token or revoke a freshly created invitation.
+   * - Backend confirms creation of the replacement invitation row only; it does
+   *   NOT expose `emailDispatchStatus` or guarantee email delivery.
+   */
+  async resendOrganizationOwnerInvitation(
+    organizationId: string,
+    payload: ResendOwnerInvitationRequest = {},
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformOrganizationOwnerInvitationDto>> {
+    const validOrgId = validateRequestPayload(
+      z.uuid("Organization identifier must be a valid UUID."),
+      organizationId.trim(),
+      "owner invitation resend organizationId"
+    ).toLowerCase();
+    const validPayload = validateRequestPayload(
+      resendOwnerInvitationRequestSchema,
+      payload,
+      "owner invitation resend request"
+    );
+    const response = await platformApiClient.post<unknown>(
+      `/organizations/${encodeURIComponent(validOrgId)}/owner-invitations/resend`,
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformOrganizationOwnerInvitationSchema,
+      response,
+      "platformService.resendOrganizationOwnerInvitation"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validOrgId)
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.all);
+    return validated;
+  },
+
+  /**
+   * Revokes an organization owner invitation via
+   * `POST /api/platform/v1/organizations/:organizationId/owner-invitations/:invitationId/revoke`.
+   *
+   * - Requires `organizations.lifecycle.manage` (enforced server-side).
+   * - Disables automatic retries and post-401 replay (`retries: 0`,
+   *   `retryOnAuthRefresh: false`).
+   */
+  async revokeOrganizationOwnerInvitation(
+    organizationId: string,
+    invitationId: string,
+    payload: RevokeOwnerInvitationRequest,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformOrganizationOwnerInvitationDto>> {
+    const validOrgId = validateRequestPayload(
+      z.uuid("Organization identifier must be a valid UUID."),
+      organizationId.trim(),
+      "owner invitation revoke organizationId"
+    ).toLowerCase();
+    const validInvitationId = validateRequestPayload(
+      z.uuid("Invitation identifier must be a valid UUID."),
+      invitationId.trim(),
+      "owner invitation revoke invitationId"
+    ).toLowerCase();
+    const validPayload = validateRequestPayload(
+      revokeOwnerInvitationRequestSchema,
+      payload,
+      "owner invitation revoke request"
+    );
+    const response = await platformApiClient.post<unknown>(
+      `/organizations/${encodeURIComponent(validOrgId)}/owner-invitations/${encodeURIComponent(validInvitationId)}/revoke`,
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformOrganizationOwnerInvitationSchema,
+      response,
+      "platformService.revokeOrganizationOwnerInvitation"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validOrgId)
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.all);
+    return validated;
   },
 
   async getTenantSubscriptionDetail(
@@ -582,11 +746,17 @@ export const platformService = {
   ): Promise<
     PlatformApiResponse<{ items: PlatformRegistrationReviewItemDto[] }>
   > {
-    const params = buildPlatformListQuery(query, {
-      defaultPage: 1,
-      defaultLimit: 25,
-      maxLimit: 200,
-    });
+    // Backend `listRegistrationReviewsQuerySchema` is `.strict()` and accepts
+    // only `status` and `tenantId` (rejects `page` and `limit` with HTTP 422).
+    const params: Record<string, string> = {};
+    const cleanTenantId = query?.tenantId?.trim();
+    if (cleanTenantId) {
+      params.tenantId = cleanTenantId;
+    }
+    const cleanStatus = query?.status?.trim().toUpperCase();
+    if (cleanStatus && cleanStatus !== "ALL") {
+      params.status = cleanStatus;
+    }
     const response = await platformApiClient.get<unknown>("/registrations", {
       ...options,
       params: { ...params, ...options?.params },
@@ -596,6 +766,189 @@ export const platformService = {
       response,
       "platformService.listRegistrationReviews"
     );
+  },
+
+  async updateOrganizationMetadata(
+    tenantId: string,
+    payload: UpdatePlatformOrganizationMetadataRequest,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformOrganizationRecordDto>> {
+    const validTenantId = validateRequestPayload(
+      z.uuid("Organization identifier must be a valid UUID."),
+      tenantId.trim(),
+      "organization metadata tenantId"
+    ).toLowerCase();
+    const validPayload = validateRequestPayload(
+      updatePlatformOrganizationMetadataRequestSchema,
+      payload,
+      "organization metadata update request"
+    );
+    const response = await platformApiClient.patch<unknown>(
+      `/tenants/${encodeURIComponent(validTenantId)}`,
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformOrganizationRecordSchema,
+      response,
+      "platformService.updateOrganizationMetadata"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validTenantId)
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.organizations.all);
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.all);
+    return validated;
+  },
+
+  async transitionOrganizationLifecycle(
+    organizationId: string,
+    payload: TransitionOrganizationLifecycleRequest,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformOrganizationRecordDto>> {
+    const validOrgId = validateRequestPayload(
+      z.uuid("Organization identifier must be a valid UUID."),
+      organizationId.trim(),
+      "organization lifecycle organizationId"
+    ).toLowerCase();
+    const validPayload = validateRequestPayload(
+      transitionOrganizationLifecycleRequestSchema,
+      payload,
+      "organization lifecycle transition request"
+    );
+    const response = await platformApiClient.post<unknown>(
+      `/organizations/${encodeURIComponent(validOrgId)}/lifecycle/transition`,
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformOrganizationRecordSchema,
+      response,
+      "platformService.transitionOrganizationLifecycle"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validOrgId)
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.organizations.all);
+    platformQueryInvalidator.invalidate(platformQueryKeys.overview());
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.all);
+    return validated;
+  },
+
+  async createTenantCampus(
+    tenantId: string,
+    payload: CreatePlatformCampusRequest,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformCampusRecordDto>> {
+    const validTenantId = validateRequestPayload(
+      z.uuid("Organization identifier must be a valid UUID."),
+      tenantId.trim(),
+      "campus creation tenantId"
+    ).toLowerCase();
+    const validPayload = validateRequestPayload(
+      createPlatformCampusRequestSchema,
+      payload,
+      "tenant campus creation request"
+    );
+    const response = await platformApiClient.post<unknown>(
+      `/tenants/${encodeURIComponent(validTenantId)}/campuses`,
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformCampusRecordSchema,
+      response,
+      "platformService.createTenantCampus"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validTenantId)
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.all);
+    return validated;
+  },
+
+  async upsertRegistrationReview(
+    payload: UpsertRegistrationReviewRequest,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformRegistrationReviewRecordDto>> {
+    const validPayload = validateRequestPayload(
+      upsertRegistrationReviewRequestSchema,
+      payload,
+      "registration review request"
+    );
+    const response = await platformApiClient.post<unknown>(
+      "/registrations",
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformRegistrationReviewRecordSchema,
+      response,
+      "platformService.upsertRegistrationReview"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validPayload.tenantId.toLowerCase())
+    );
+    return validated;
+  },
+
+  async decideRegistrationReview(
+    tenantId: string,
+    payload: DecideRegistrationReviewRequest,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<PlatformRegistrationReviewRecordDto>> {
+    const validTenantId = validateRequestPayload(
+      z.uuid("Organization identifier must be a valid UUID."),
+      tenantId.trim(),
+      "registration decision tenantId"
+    ).toLowerCase();
+    const validPayload = validateRequestPayload(
+      decideRegistrationReviewRequestSchema,
+      payload,
+      "registration review decision request"
+    );
+    const response = await platformApiClient.post<unknown>(
+      `/registrations/${encodeURIComponent(validTenantId)}/decide`,
+      validPayload,
+      {
+        ...options,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      platformRegistrationReviewRecordSchema,
+      response,
+      "platformService.decideRegistrationReview"
+    );
+    platformQueryInvalidator.invalidate(
+      platformQueryKeys.organizations.detail(validTenantId)
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.organizations.all);
+    platformQueryInvalidator.invalidate(platformQueryKeys.overview());
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.all);
+    return validated;
   },
 
   async getOverviewMetrics(
@@ -907,18 +1260,111 @@ export const platformService = {
     return validated;
   },
 
+  /**
+   * Canonical SA-15 receipt-creating audit export (`POST /api/platform/v1/audit/exports`).
+   * - Requires `audit.logs.export`.
+   * - Persists an immutable `platform_audit_exports` receipt and `platform.audit.exported`
+   *   audit event atomically; supports `Idempotency-Key` deduplication.
+   * - Strictly disables automatic retries and post-401 replays (`retries: 0`,
+   *   `retryOnAuthRefresh: false`).
+   */
+  async createAuditExport(
+    payload: CreateAuditExportRequestInput = {},
+    options?: Pick<
+      PlatformRequestOptions,
+      | "idempotencyKey"
+      | "signal"
+      | "timeoutMs"
+      | "requestId"
+      | "correlationId"
+      | "headers"
+      | "suppressForbiddenHandler"
+    >
+  ): Promise<
+    PlatformApiResponse<CreateAuditExportResponseDto> & {
+      httpStatus: number;
+      idempotencyReplayed: boolean;
+      requestId?: string;
+      correlationId?: string;
+    }
+  > {
+    const validPayload = validateRequestPayload(
+      createAuditExportRequestSchema,
+      payload,
+      "create audit export request"
+    );
+    const idempotencyKey =
+      options?.idempotencyKey !== undefined
+        ? options.idempotencyKey.trim()
+        : generateIdempotencyKey("sa-audit-exp");
+    if (!IDEMPOTENCY_KEY_REGEX.test(idempotencyKey)) {
+      throw new PlatformApiError(
+        "Idempotency-Key must be 8-128 characters matching [A-Za-z0-9._:-].",
+        422,
+        "VALIDATION_ERROR"
+      );
+    }
+    const { response, meta } = await platformApiClient.postWithMeta<unknown>(
+      "/audit/exports",
+      validPayload,
+      {
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs,
+        requestId: options?.requestId,
+        correlationId: options?.correlationId,
+        headers: options?.headers,
+        idempotencyKey,
+        retries: 0,
+        retryOnAuthRefresh: false,
+        suppressForbiddenHandler: options?.suppressForbiddenHandler ?? true,
+      }
+    );
+    const validated = validateApiResponse(
+      createAuditExportResponseSchema,
+      response,
+      "platformService.createAuditExport"
+    );
+    platformQueryInvalidator.invalidate(platformQueryKeys.audit.exports());
+    return {
+      ...validated,
+      httpStatus: meta.status,
+      idempotencyReplayed: meta.idempotencyReplayed || validated.data.idempotentReplay,
+      requestId: meta.requestId,
+      correlationId: meta.correlationId,
+    };
+  },
+
+  /**
+   * Read-only CSV audit export download (`GET /api/platform/v1/audit/export`).
+   * SA-15 contract: performs ZERO database mutations and does NOT create an
+   * export receipt, so it MUST NOT invalidate `audit.exports()`.
+   */
   async exportAuditLogsCsv(
-    query?: Omit<ListPlatformAuditLogsQuery, "page" | "limit">,
+    query?: PlatformAuditServerExportQuery,
     options?: PlatformDownloadOptions
   ): Promise<PlatformFileDownloadResult> {
-    const params = buildPlatformListQuery(query);
-    const result = await platformApiClient.download("/audit/export", {
+    const validQuery = validateRequestPayload(
+      platformAuditServerExportQuerySchema,
+      query ?? {},
+      "read-only audit export query"
+    );
+    const params: Record<string, string | number> = {};
+    if (validQuery.tenantId) params.tenantId = validQuery.tenantId;
+    if (validQuery.action) params.action = validQuery.action;
+    if (validQuery.resourceType) params.resourceType = validQuery.resourceType;
+    if (validQuery.actorType) params.actorType = validQuery.actorType;
+    if (validQuery.outcome) params.outcome = validQuery.outcome;
+    if (validQuery.from) params.from = validQuery.from;
+    if (validQuery.to) params.to = validQuery.to;
+    if (validQuery.format) params.format = validQuery.format;
+    if (validQuery.limit !== undefined) params.limit = validQuery.limit;
+    return platformApiClient.download("/audit/export", {
       ...options,
+      retries: 0,
+      retryOnAuthRefresh: false,
       responseType: options?.responseType ?? "text",
       params: { ...params, ...options?.params },
     });
-    platformQueryInvalidator.invalidate(platformQueryKeys.audit.exports());
-    return result;
   },
 
   async listAuditExports(

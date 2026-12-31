@@ -161,7 +161,7 @@ describe("P0-10 Final Product Audit & Super Admin Remediations", () => {
     assert.equal(evEvt?.actor.id, "usr_compliance_09");
   });
 
-  it("uses canonical PaymentMethodType literals across billing UI and supports extended orgs in generateStaticParams", () => {
+  it("uses canonical PaymentMethodType literals across billing UI and uses dynamic runtime routing on organization detail page", () => {
     const invoicePage = fs.readFileSync(path.join(process.cwd(), "app/subscriptions/invoices/page.tsx"), "utf8");
     const subClient = fs.readFileSync(
       path.join(process.cwd(), "app/subscriptions/[subscriptionId]/SubscriptionDetailClient.tsx"),
@@ -175,6 +175,9 @@ describe("P0-10 Final Product Audit & Super Admin Remediations", () => {
     assert.equal(invoicePage.includes('"credit_card"'), false);
     assert.equal(invoicePage.includes('"cash_deposit"'), false);
     assert.equal(subClient.includes('"credit_card"'), false);
-    assert.ok(orgDetailPage.includes("EXTENDED_P05_ORGANIZATIONS"));
+    assert.equal(orgDetailPage.includes("EXTENDED_P05_ORGANIZATIONS"), false);
+    assert.equal(orgDetailPage.includes("INITIAL_ORGANIZATIONS"), false);
+    assert.equal(orgDetailPage.includes("generateStaticParams"), false);
+    assert.ok(orgDetailPage.includes("<Suspense"));
   });
 });

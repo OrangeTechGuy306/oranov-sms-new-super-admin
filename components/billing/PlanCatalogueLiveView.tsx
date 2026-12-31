@@ -20,10 +20,14 @@ import {
   Eye,
   HardDrive,
   Layers,
+  Package,
+  Plus,
   Search,
   Users,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { AddonsManagementModal } from "@/components/catalog/PlanManagementModals";
+import { usePlatformAuth } from "@/components/providers/PlatformAuthContext";
 import { SubscriptionNavTabs } from "@/components/monetization/SubscriptionNavTabs";
 import { AlertBanner } from "@/components/ui/AlertBanner";
 import { Badge } from "@/components/ui/Badge";
@@ -48,6 +52,11 @@ import {
 type CycleView = "monthly" | "quarterly" | "termly" | "annual";
 
 export function PlanCatalogueLiveView() {
+  const { authState, can } = usePlatformAuth();
+  const canManagePlans =
+    authState === "AUTHENTICATED" && can("billing.subscriptions.manage");
+  const [showAddonsModal, setShowAddonsModal] = useState(false);
+
   const [statusFilter, setStatusFilter] = useState<BillingPlanStatus | "all">(
     "all"
   );
@@ -79,12 +88,33 @@ export function PlanCatalogueLiveView() {
     <div className="space-y-6">
       <PageHeader
         title="Subscription Plan Catalogue"
-        description="Read-only commercial tiers, billing intervals, capacity limits, and feature/module catalog summaries from the platform API."
+        description="Commercial tiers, billing intervals, capacity limits, and feature/module catalog summaries from the platform API."
         backUrl="/subscriptions"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            {canManagePlans ? "Live API" : "Live API • Read-Only"}
           </Badge>
+        }
+        actions={
+          canManagePlans ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddonsModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted cursor-pointer"
+              >
+                <Package className="w-4 h-4" aria-hidden="true" />
+                Manage Add-Ons
+              </button>
+              <Link
+                href="/subscriptions/plans/new"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 shadow-xs"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Define New Plan
+              </Link>
+            </div>
+          ) : undefined
         }
       />
 
@@ -94,7 +124,11 @@ export function PlanCatalogueLiveView() {
         lastUpdatedAt={state.lastUpdatedAt}
         isRefreshing={state.isRefreshing}
         onRefresh={state.permitted ? state.refresh : undefined}
-        note="Strictly read-only catalogue — plan creation, pricing edits, publishing, reordering, and feature association mutations are disabled."
+        note={
+          canManagePlans
+            ? "Plan & add-on catalogue management is live-backed with CSRF protection and confirmation checks. Subscription lifecycle & payment operations remain deferred to SA-07."
+            : "Read-only view — managing plans or add-ons requires billing.subscriptions.manage."
+        }
       />
 
       {!state.permitted || state.status === "forbidden" ? (
@@ -376,6 +410,15 @@ export function PlanCatalogueLiveView() {
             </div>
           )}
         </div>
+      )}
+
+      {canManagePlans && (
+        <AddonsManagementModal
+          isOpen={showAddonsModal}
+          onClose={() => setShowAddonsModal(false)}
+          planIds={(state.data?.plans ?? []).map((p) => p.id)}
+          onChanged={state.refresh}
+        />
       )}
     </div>
   );

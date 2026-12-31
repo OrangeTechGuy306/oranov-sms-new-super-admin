@@ -19,6 +19,10 @@ export type ApiErrorCode =
   | "FORBIDDEN"
   | "INSUFFICIENT_PERMISSION"
   | "PLATFORM_CONTEXT_FORBIDDEN"
+  | "CSRF_TOKEN_MISSING"
+  | "CSRF_TOKEN_EXPIRED"
+  | "CSRF_TOKEN_INVALID"
+  | "CSRF_TOKEN_MISMATCH"
   | "NOT_FOUND"
   | "CONFLICT"
   | "IDEMPOTENCY_KEY_CONFLICT"
@@ -32,6 +36,51 @@ export type ApiErrorCode =
   | "REQUEST_CANCELLED"
   | "REQUEST_TIMEOUT"
   | "INVALID_RESPONSE";
+
+export const PLATFORM_CSRF_REASON_CODES = [
+  "CSRF_TOKEN_MISSING",
+  "CSRF_TOKEN_EXPIRED",
+  "CSRF_TOKEN_INVALID",
+  "CSRF_TOKEN_MISMATCH",
+  "CSRF_CROSS_SITE_REJECTED",
+  "CSRF_REFERER_REJECTED",
+] as const;
+
+export type PlatformCsrfReasonCode =
+  (typeof PLATFORM_CSRF_REASON_CODES)[number];
+
+const PLATFORM_CSRF_REASON_CODE_SET = new Set<string>(
+  PLATFORM_CSRF_REASON_CODES
+);
+
+export function extractPlatformCsrfReasonCode(
+  code?: string,
+  details?: unknown
+): PlatformCsrfReasonCode | undefined {
+  if (details && typeof details === "object") {
+    const rawReason = (details as Record<string, unknown>).reasonCode;
+    if (typeof rawReason === "string") {
+      const normalized = rawReason.trim().toUpperCase();
+      if (PLATFORM_CSRF_REASON_CODE_SET.has(normalized)) {
+        return normalized as PlatformCsrfReasonCode;
+      }
+    }
+  }
+  if (typeof code === "string") {
+    const normalized = code.trim().toUpperCase();
+    if (PLATFORM_CSRF_REASON_CODE_SET.has(normalized)) {
+      return normalized as PlatformCsrfReasonCode;
+    }
+  }
+  return undefined;
+}
+
+export function isPlatformCsrfErrorCode(
+  code?: string | null
+): code is PlatformCsrfReasonCode {
+  if (typeof code !== "string") return false;
+  return PLATFORM_CSRF_REASON_CODE_SET.has(code.trim().toUpperCase());
+}
 
 export interface PlatformApiErrorMeta {
   requestId?: string;
@@ -122,6 +171,17 @@ export class PlatformApiError extends Error {
     return this.statusCode === 403;
   }
 
+  public getCsrfReasonCode(): PlatformCsrfReasonCode | undefined {
+    return extractPlatformCsrfReasonCode(
+      typeof this.code === "string" ? this.code : undefined,
+      this.details
+    );
+  }
+
+  public isCsrfError(): boolean {
+    return this.getCsrfReasonCode() !== undefined;
+  }
+
   public isValidationError(): boolean {
     return (
       this.statusCode === 400 ||
@@ -149,6 +209,18 @@ export class PlatformApiError extends Error {
 
   public isRateLimited(): boolean {
     return this.statusCode === 429 || this.code === "RATE_LIMITED";
+  }
+
+  public isServiceUnavailable(): boolean {
+    return this.statusCode === 503 || this.code === "SERVICE_UNAVAILABLE";
+  }
+
+  public isProtectionUnavailable(): boolean {
+    if (!this.isServiceUnavailable() || !this.details || typeof this.details !== "object") {
+      return false;
+    }
+    const reason = (this.details as Record<string, unknown>).reasonCode;
+    return reason === "RATE_LIMITER_UNAVAILABLE";
   }
 
   public isCancelled(): boolean {
@@ -211,6 +283,41 @@ export function getUserFriendlyPlatformError(error: unknown): {
         retryable: false,
       };
     }
+    const csrfReason = error.getCsrfReasonCode();
+    if (csrfReason) {
+      switch (csrfReason) {
+        case "CSRF_TOKEN_EXPIRED":
+          return {
+            title: "Security Token Expired",
+            message:
+              "Your security token has expired. Refresh your authenticated session or sign in again before retrying this action.",
+            retryable: false,
+          };
+        case "CSRF_TOKEN_MISSING":
+          return {
+            title: "Security Token Unavailable",
+            message:
+              "Your security token is unavailable. Refresh the page or sign in again before retrying this action.",
+            retryable: false,
+          };
+        case "CSRF_CROSS_SITE_REJECTED":
+        case "CSRF_REFERER_REJECTED":
+          return {
+            title: "Request Origin Blocked",
+            message:
+              "This request could not be verified as originating from this console. Reload the page and sign in again if the issue persists.",
+            retryable: false,
+          };
+        case "CSRF_TOKEN_INVALID":
+        case "CSRF_TOKEN_MISMATCH":
+          return {
+            title: "Security Verification Failed",
+            message:
+              "Your security token could not be verified. Refresh your session or sign in again before retrying this action.",
+            retryable: false,
+          };
+      }
+    }
     if (error.isAuthorizationError()) {
       return {
         title: "Platform Access Denied",
@@ -250,8 +357,26 @@ export function getUserFriendlyPlatformError(error: unknown): {
       return {
         title: "Rate Limit Reached",
         message: error.retryAfterSeconds
-          ? `Too many requests. Wait ${error.retryAfterSeconds} seconds before retrying.`
-          : error.message || "Too many requests. Please wait a moment and try again.",
+          ? `Too many requests (not a sign-out). Wait ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? "second" : "seconds"} before trying again.`
+          : "Too many requests (not a sign-out). Please pause briefly and try again later — no automatic retry was performed.",
+        retryable: true,
+      };
+    }
+    if (error.isProtectionUnavailable()) {
+      return {
+        title: "Backend Protection Unavailable",
+        message: error.retryAfterSeconds
+          ? `A required backend safety check is temporarily unavailable. Retry manually after approximately ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? "second" : "seconds"}.`
+          : "A required backend safety check is temporarily unavailable. Privileged actions fail closed until service recovers.",
+        retryable: true,
+      };
+    }
+    if (error.isServiceUnavailable() && error.code !== "NETWORK_ERROR") {
+      return {
+        title: "Service Temporarily Unavailable",
+        message: error.retryAfterSeconds
+          ? `${error.message || "This platform operation is temporarily unavailable."} Retry manually after approximately ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? "second" : "seconds"}.`
+          : error.message || "This platform operation is temporarily unavailable. Please try again later.",
         retryable: true,
       };
     }

@@ -1157,7 +1157,7 @@ describe("Phase 87V — Super Admin Payment Monitoring & Operational Visibility"
       assert.equal(canReadBillingExceptions(can(["operations.exceptions.manage"])), false);
       assert.equal(canReadBillingExceptions(can(["operations.exceptions.read"])), true);
 
-      // Nav filtering parity for readonly_auditor (has billing.subscriptions.read, lacks payments.manage & exceptions.read in fixtures)
+      // Nav filtering parity for readonly_auditor (has billing.subscriptions.read & operations.exceptions.read, lacks billing.payments.manage)
       const readonly = INITIAL_PLATFORM_ROLES.find((r) => r.id === "readonly_auditor")!;
       const nav = getAccessiblePlatformNavigation(makeActor(readonly.permissions), [
         {
@@ -1172,7 +1172,11 @@ describe("Phase 87V — Super Admin Payment Monitoring & Operational Visibility"
       ]);
       assert.deepEqual(
         nav[0].items.map((i) => i.href),
-        ["/subscriptions/webhooks", "/subscriptions/reconciliation"]
+        [
+          "/subscriptions/webhooks",
+          "/subscriptions/reconciliation",
+          "/subscriptions/exceptions",
+        ]
       );
     });
   });

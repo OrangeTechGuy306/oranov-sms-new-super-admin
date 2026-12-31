@@ -221,6 +221,10 @@ export interface OrganizationOwnerInvitationItem {
   id: string;
   invitedEmail: string;
   status: string;
+  isKnownStatus: boolean;
+  isExpiredByTime: boolean;
+  canResend: boolean;
+  canRevoke: boolean;
   expiresAt: string;
   lastSentAt: string;
   resendCount: number;
@@ -266,6 +270,7 @@ export interface OrganizationProvisioningViewModel {
     lastErrorMessage: string | null;
     startedAt: string | null;
     completedAt: string | null;
+    compensatedAt: string | null;
     createdAt: string;
   }>;
   stageLogs: Array<{
@@ -280,6 +285,15 @@ export interface OrganizationProvisioningViewModel {
     errorMessage: string | null;
     executedAt: string;
   }>;
+  pagination: {
+    page: number;
+    limit: number;
+    stageLogsLimit: number;
+    totalJobs: number;
+    totalStageLogs: number;
+    totalPages: number;
+    hasMore: boolean;
+  } | null;
 }
 
 export interface OrganizationRegistrationReviewItem {
@@ -823,13 +837,35 @@ export function mapOrganizationDetailDto(
   };
 }
 
+const KNOWN_OWNER_INVITATION_STATUSES = new Set([
+  'pending',
+  'sent',
+  'accepted',
+  'expired',
+  'revoked',
+  'failed',
+]);
+
 export function mapOwnerInvitationDto(
   dto: PlatformOrganizationOwnerInvitationDto
 ): OrganizationOwnerInvitationItem {
+  const normalizedStatus = dto.status.trim().toLowerCase();
+  const isKnownStatus = KNOWN_OWNER_INVITATION_STATUSES.has(normalizedStatus);
+  const expiresMs = Date.parse(dto.expiresAt);
+  const isExpiredByTime =
+    normalizedStatus === 'pending' &&
+    !Number.isNaN(expiresMs) &&
+    expiresMs <= Date.now();
+  // Preserve backend status verbatim (lowercased for Badge styling); never
+  // rewrite an unknown status to another state.
   return {
     id: dto.id,
     invitedEmail: dto.invitedEmail,
-    status: dto.status.toLowerCase(),
+    status: normalizedStatus,
+    isKnownStatus,
+    isExpiredByTime,
+    canResend: normalizedStatus === 'pending' || normalizedStatus === 'expired',
+    canRevoke: normalizedStatus === 'pending' || normalizedStatus === 'expired',
     expiresAt: dto.expiresAt,
     lastSentAt: dto.lastSentAt,
     resendCount: dto.resendCount,
@@ -868,6 +904,7 @@ export function mapProvisioningHistoryDto(
     lastErrorMessage: scrubOptionalMessage(job.lastErrorMessage),
     startedAt: cleanString(job.startedAt),
     completedAt: cleanString(job.completedAt),
+    compensatedAt: cleanString(job.compensatedAt),
     createdAt: job.createdAt,
   }));
 
@@ -902,7 +939,12 @@ export function mapProvisioningHistoryDto(
     executedAt: log.executedAt,
   }));
 
-  return { latestJob, jobs, stageLogs };
+  return {
+    latestJob,
+    jobs,
+    stageLogs,
+    pagination: dto.pagination ? { ...dto.pagination } : null,
+  };
 }
 
 export function mapRegistrationReviewDto(

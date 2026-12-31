@@ -2,13 +2,15 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { ThemeProvider } from '../providers/ThemeContext';
-import { PlatformStoreProvider } from '../providers/PlatformStoreContext';
+import { PlatformProdStoreProvider } from '../providers/platformStoreCore';
 import { PlatformAuthProvider } from '../providers/PlatformAuthContext';
 import { PlatformProtectedRoute } from '../auth/PlatformProtectedRoute';
 import { isPlatformPublicAuthPath } from '@/lib/auth/platformAuthConfig';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { X } from 'lucide-react';
 
 interface AppShellInnerProps {
@@ -18,6 +20,7 @@ interface AppShellInnerProps {
 function AppShellInner({ children }: AppShellInnerProps) {
   const pathname = usePathname();
   const isPublicAuth = isPlatformPublicAuthPath(pathname);
+  const isApiMode = getPlatformDataSourceMode() === 'api';
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showSandboxBanner, setShowSandboxBanner] = useState(true);
@@ -114,8 +117,8 @@ function AppShellInner({ children }: AppShellInnerProps) {
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col min-w-0 min-h-screen">
-          {/* Sandbox Warning Banner */}
-          {showSandboxBanner && (
+          {/* Sandbox Warning Banner (explicit mock/demo mode only — never rendered in live API mode) */}
+          {!isApiMode && showSandboxBanner && (
             <div className="bg-gradient-to-r from-blue-900 to-indigo-900 text-white text-[11px] px-4 py-1.5 flex items-center justify-between gap-3 shrink-0 border-b border-indigo-700/50">
               <div className="flex items-center gap-2 overflow-hidden">
                 <span className="font-extrabold px-1.5 py-0.2 bg-white/20 rounded text-[9px] tracking-wider uppercase shrink-0">
@@ -160,13 +163,35 @@ function AppShellInner({ children }: AppShellInnerProps) {
   );
 }
 
+const DevPlatformStoreProvider =
+  process.env.NODE_ENV !== 'production'
+    ? dynamic(() =>
+        import('../providers/PlatformStoreContext').then((mod) => ({
+          default: mod.PlatformStoreProvider,
+        }))
+      )
+    : null;
+
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const useDevStore =
+    process.env.NODE_ENV !== 'production' &&
+    DevPlatformStoreProvider !== null &&
+    getPlatformDataSourceMode() !== 'api';
+
+  const content = (
+    <React.Suspense fallback={<div className="min-h-screen bg-background" aria-busy="true" />}>
+      <AppShellInner>{children}</AppShellInner>
+    </React.Suspense>
+  );
+
   return (
     <ThemeProvider>
       <PlatformAuthProvider>
-        <PlatformStoreProvider>
-          <AppShellInner>{children}</AppShellInner>
-        </PlatformStoreProvider>
+        {useDevStore && DevPlatformStoreProvider ? (
+          <DevPlatformStoreProvider>{content}</DevPlatformStoreProvider>
+        ) : (
+          <PlatformProdStoreProvider>{content}</PlatformProdStoreProvider>
+        )}
       </PlatformAuthProvider>
     </ThemeProvider>
   );

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { isPlatformCsrfErrorCode } from '@/lib/api/dataSource';
 import { isPlatformMockAuthEnabled } from '@/lib/auth/platformAuthConfig';
 import { buildOnboardingRedirectUrl } from '@/lib/auth/onboardingFlow';
 import { AlertBanner } from '@/components/ui/AlertBanner';
@@ -33,8 +34,11 @@ export function PlatformTwoFactorForm({ returnUrl }: PlatformTwoFactorFormProps)
 
   const [code, setCode] = useState('');
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
-  const [rememberDevice, setRememberDevice] = useState(false);
+  const [rememberDevice, setRememberDevice] = useState(
+    () => Boolean(pendingTwoFactor?.rememberMe)
+  );
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(
     () => pendingTwoFactor?.attemptsRemaining ?? null
@@ -139,6 +143,7 @@ export function PlatformTwoFactorForm({ returnUrl }: PlatformTwoFactorFormProps)
 
     submittingRef.current = true;
     setIsSubmitting(true);
+    setErrorCode(null);
     try {
       const res = await completeTwoFactor({
         challengeId: pendingTwoFactor.challengeId,
@@ -164,6 +169,7 @@ export function PlatformTwoFactorForm({ returnUrl }: PlatformTwoFactorFormProps)
       if (res.expired || res.locked) {
         setChallengeTerminated(true);
       }
+      setErrorCode(res.errorCode ?? null);
       setError(res.error || 'Verification failed.');
       setCode('');
     } finally {
@@ -227,7 +233,31 @@ export function PlatformTwoFactorForm({ returnUrl }: PlatformTwoFactorFormProps)
       </div>
 
       {error && (
-        <AlertBanner variant="error" title="Verification Error">
+        <AlertBanner
+          variant="error"
+          title="Verification Error"
+          action={
+            isPlatformCsrfErrorCode(errorCode) ? (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Refresh Page
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                >
+                  Sign In Again
+                </button>
+              </div>
+            ) : undefined
+          }
+        >
           {error}
         </AlertBanner>
       )}

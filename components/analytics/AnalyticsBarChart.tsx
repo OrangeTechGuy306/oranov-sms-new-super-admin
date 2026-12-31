@@ -82,7 +82,9 @@ export function AnalyticsBarChart({
               <tr>
                 <th className="p-2">Category</th>
                 <th className="p-2 text-right">{unit}</th>
-                <th className="p-2 text-right">Proportion (%)</th>
+                {showPercentages && (
+                  <th className="p-2 text-right">Proportion (%)</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -92,9 +94,11 @@ export function AnalyticsBarChart({
                   <td className="p-2 text-right font-mono font-bold text-foreground">
                     {it.count.toLocaleString()}
                   </td>
-                  <td className="p-2 text-right font-mono text-muted-foreground">
-                    {it.percentage}%
-                  </td>
+                  {showPercentages && (
+                    <td className="p-2 text-right font-mono text-muted-foreground">
+                      {it.percentage}%
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { AlertBanner } from '@/components/ui/AlertBanner';
+import { isPlatformCsrfErrorCode } from '@/lib/api/dataSource';
 import { OnboardingProgress } from './OnboardingProgress';
 import {
   buildOnboardingRedirectUrl,
@@ -65,6 +66,7 @@ export function PlatformMfaEnrollmentForm({
   const [initError, setInitError] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifyErrorCode, setVerifyErrorCode] = useState<string | null>(null);
   const [enrollmentExpired, setEnrollmentExpired] = useState(false);
   const [copiedManualKey, setCopiedManualKey] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -278,6 +280,7 @@ export function PlatformMfaEnrollmentForm({
     if (submittingRef.current || isLoading || !enrollment) return;
 
     setVerifyError(null);
+    setVerifyErrorCode(null);
     const check = validateTotpSetupCode(totpCode);
     if (!check.valid) {
       setVerifyError(check.error || 'Enter a valid 6-digit verification code.');
@@ -394,6 +397,7 @@ export function PlatformMfaEnrollmentForm({
         return;
       }
 
+      setVerifyErrorCode(res.errorCode ?? null);
       setVerifyError(res.error);
     } finally {
       submittingRef.current = false;
@@ -763,7 +767,30 @@ export function PlatformMfaEnrollmentForm({
           </div>
 
           {verifyError && (
-            <AlertBanner variant="error" title="Verification Failed">
+            <AlertBanner
+              variant="error"
+              title="Verification Failed"
+              action={
+                isPlatformCsrfErrorCode(verifyErrorCode) ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                    >
+                      Refresh Page
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                    >
+                      Sign In Again
+                    </button>
+                  </div>
+                ) : undefined
+              }
+            >
               {verifyError}
             </AlertBanner>
           )}

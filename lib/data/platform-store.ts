@@ -1,3 +1,4 @@
+import { getPlatformDataSourceMode } from '../api/dataSource';
 import {
   Organization,
   SubscriptionPlan,
@@ -583,6 +584,7 @@ export class PlatformStore {
 
   private loadFromStorage() {
     if (typeof window === 'undefined') return;
+    if (getPlatformDataSourceMode() === 'api') return;
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (data) {
@@ -727,6 +729,7 @@ export class PlatformStore {
 
   private persist() {
     if (typeof window === 'undefined') return;
+    if (getPlatformDataSourceMode() === 'api') return;
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -838,6 +841,9 @@ export class PlatformStore {
   }
 
   public getSimulatedEvents(orgId?: string): SimulatedProvisioningEvent[] {
+    if (getPlatformDataSourceMode() === 'api') {
+      return [];
+    }
     if (orgId) {
       return this.simulatedEvents.filter((e) => e.organizationId === orgId);
     }
@@ -2755,6 +2761,13 @@ export class PlatformStore {
           actor?: { id: string; name: string; email: string; role: string };
         }
   ): { success: boolean; status: ProvisioningStatus; error?: string } {
+    if (getPlatformDataSourceMode() === 'api') {
+      return {
+        success: false,
+        status: 'needs_attention',
+        error: 'Simulated provisioning is disabled in live API mode.',
+      };
+    }
     const org = this.organizations.find((o) => o.id === orgId);
     if (!org) return { success: false, status: 'simulated_failed', error: 'Organization not found.' };
 
@@ -2820,6 +2833,9 @@ export class PlatformStore {
   }
 
   public resetSimulatedProvisioning(orgId: string): { success: boolean } {
+    if (getPlatformDataSourceMode() === 'api') {
+      return { success: false };
+    }
     const org = this.organizations.find((o) => o.id === orgId);
     if (!org) return { success: false };
 
@@ -2898,7 +2914,7 @@ export class PlatformStore {
     this.platformNotices = structuredClone(INITIAL_PLATFORM_NOTICES);
     this.explicitOperationalExceptions = structuredClone(INITIAL_EXPLICIT_EXCEPTIONS);
 
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && getPlatformDataSourceMode() !== 'api') {
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch {

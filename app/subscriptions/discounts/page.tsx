@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { DiscountsLiveView } from '@/components/billing/DiscountsLiveView';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';

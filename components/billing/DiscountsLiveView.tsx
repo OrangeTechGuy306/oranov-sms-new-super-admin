@@ -37,6 +37,7 @@ import {
   BillingReadOnlyNotice,
   BillingStatusBadge,
 } from "./BillingShared";
+import { CreateDiscountAction } from "./actions/RefundAdjustmentCreditActionsPanels";
 
 export function DiscountsLiveView() {
   const state = useBillingDiscounts();
@@ -192,22 +193,24 @@ export function DiscountsLiveView() {
     <div className="space-y-6">
       <PageHeader
         title="Discounts & Promotional Policies"
-        description="Read-only visibility into discount codes, percentage/fixed definitions, plan applicability, validity windows, and redemption counts."
+        description="Discount code directory and promotional code creation backed by /api/platform/v1/billing/discounts."
         backUrl="/subscriptions"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
         }
       />
 
       <SubscriptionNavTabs />
 
+      <CreateDiscountAction onChanged={state.refresh} />
+
       <BillingReadOnlyNotice
         lastUpdatedAt={state.lastUpdatedAt}
         isRefreshing={state.isRefreshing}
         onRefresh={state.permitted ? state.refresh : undefined}
-        note="Strictly read-only — creating, editing, activating/deactivating, generating codes, redeeming, or assigning discounts to tenants is disabled."
+        note="Existing discount codes cannot be edited or deactivated via the current backend API (TD-SA07-004). Creation requires billing.discounts.manage."
       />
 
       {!state.permitted || state.status === "forbidden" ? (

@@ -15,6 +15,8 @@
  * - POST /auth/mfa/verify        (authenticated, allowlisted for TOTP MFA enrollment confirmation)
  * - POST /auth/refresh           (public, HttpOnly refresh-cookie-bound rotation)
  * - POST /auth/logout            (authenticated, revokes DB session & clears HttpOnly cookies)
+ * - POST /auth/logout-all        (authenticated, revokes all own DB sessions & clears HttpOnly cookies)
+ * - POST /auth/mfa/recovery-codes/regenerate (authenticated, password + TOTP required; invalidates previous codes)
  * - GET  /auth/sessions          (authenticated, paginated list of current operator's sessions)
  * - DELETE /auth/sessions/:id    (authenticated, revokes own session atomically)
  * - POST /auth/sessions/revoke-others (authenticated, revokes all other own sessions)
@@ -41,6 +43,12 @@ import type {
 } from "@/lib/types/auth";
 import type { EffectivePermissionsSummary, PlatformRole } from "@/lib/types/iam";
 import type { PlatformUser, PlatformUserStatus } from "@/lib/types/platform-users";
+import {
+  CANONICAL_PERMISSION_BY_KEY,
+  partitionPlatformPermissions,
+  resolveCanonicalPlatformRoleRank,
+  toUiPlatformPermission,
+} from "@/lib/iam/canonicalCatalog";
 
 export const PLATFORM_AUTH_ENDPOINTS = {
   LOGIN: "/auth/login",
@@ -54,12 +62,15 @@ export const PLATFORM_AUTH_ENDPOINTS = {
   CHANGE_PASSWORD: "/auth/change-password",
   MFA_ENROLL: "/auth/mfa/enroll",
   MFA_VERIFY: "/auth/mfa/verify",
+  MFA_RECOVERY_CODES_REGENERATE: "/auth/mfa/recovery-codes/regenerate",
   REFRESH: "/auth/refresh",
   LOGOUT: "/auth/logout",
+  LOGOUT_ALL: "/auth/logout-all",
   ME: "/auth/me",
   SESSION: "/auth/session",
   SESSIONS: "/auth/sessions",
   SESSIONS_REVOKE_OTHERS: "/auth/sessions/revoke-others",
+  ACCOUNT_LIFECYCLE_BASE: "/auth/accounts/platform",
   RBAC_ME: "/rbac/me",
 } as const;
 
@@ -77,9 +88,14 @@ export type PlatformAuthErrorCode =
   | "MFA_ENROLLMENT_REQUIRED"
   | "MFA_ENROLLMENT_EXPIRED"
   | "MFA_ALREADY_ENABLED"
+  | "MFA_NOT_ENABLED"
   | "MFA_INVALID"
   | "MFA_CHALLENGE_EXPIRED"
   | "MFA_CHALLENGE_LOCKED"
+  | "CSRF_TOKEN_MISSING"
+  | "CSRF_TOKEN_EXPIRED"
+  | "CSRF_TOKEN_INVALID"
+  | "CSRF_TOKEN_MISMATCH"
   | "TOKEN_INVALID"
   | "TOKEN_REVOKED"
   | "TOKEN_EXPIRED"
@@ -100,6 +116,7 @@ export interface PlatformAuthErrorDetails {
   cooldownSeconds?: number;
   retryAfterSeconds?: number;
   reason?: "invalid" | "expired" | "revoked" | "already_used" | "restricted";
+  reasonCode?: string;
   mustChangePassword?: boolean;
   mfaEnrollmentRequired?: boolean;
 }
@@ -225,6 +242,23 @@ export const platformSessionIdentityDataSchema = z.object({
 
 export const platformLogoutResponseDataSchema = z.object({
   loggedOut: z.boolean(),
+});
+
+export const platformLogoutAllResponseDataSchema = z.object({
+  loggedOutAll: z.literal(true),
+  revokedSessionCount: z.number().int().min(0),
+});
+
+export const platformMfaRegenerateCodesRequestPayloadSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required.").max(128),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Verification code must be exactly 6 digits."),
+});
+
+export const platformMfaRegenerateCodesResponseDataSchema = z.object({
+  recoveryCodes: z.array(z.string().trim().min(1)).min(1),
 });
 
 const platformEffectiveRoleSummarySchema = z
@@ -529,6 +563,15 @@ export interface PlatformLogoutApiResult {
   loggedOut: boolean;
 }
 
+export interface PlatformLogoutAllApiResult {
+  loggedOutAll: true;
+  revokedSessionCount: number;
+}
+
+export interface PlatformMfaRegenerateCodesApiResult {
+  recoveryCodes: string[];
+}
+
 export const platformSessionIdParamSchema = z.uuid("Invalid session identifier.");
 
 export const platformListSessionsQuerySchema = z.object({
@@ -654,6 +697,9 @@ function extractAuthErrorDetails(raw: unknown): PlatformAuthErrorDetails {
   ) {
     details.reason = obj.reason;
   }
+  if (typeof obj.reasonCode === "string" && obj.reasonCode.trim().length > 0) {
+    details.reasonCode = obj.reasonCode.trim().toUpperCase();
+  }
   if (typeof obj.mustChangePassword === "boolean") {
     details.mustChangePassword = obj.mustChangePassword;
   }
@@ -674,12 +720,15 @@ type PlatformAuthErrorContext =
   | "change_password"
   | "mfa_enroll"
   | "mfa_verify"
+  | "mfa_recovery_regenerate"
   | "session"
   | "sessions_list"
   | "session_revoke"
   | "sessions_revoke_others"
+  | "account_lifecycle"
   | "refresh"
   | "logout"
+  | "logout_all"
   | "authz";
 
 function normalizeAuthErrorCode(
@@ -688,7 +737,21 @@ function normalizeAuthErrorCode(
   context: PlatformAuthErrorContext
 ): PlatformAuthErrorCode {
   const code = typeof apiError.code === "string" ? apiError.code.toUpperCase() : "";
+  const csrfReason = apiError.getCsrfReasonCode() ?? details.reasonCode;
   const lowerMessage = (apiError.message || "").toLowerCase();
+
+  switch (csrfReason) {
+    case "CSRF_TOKEN_MISSING":
+      return "CSRF_TOKEN_MISSING";
+    case "CSRF_TOKEN_EXPIRED":
+      return "CSRF_TOKEN_EXPIRED";
+    case "CSRF_TOKEN_INVALID":
+      return "CSRF_TOKEN_INVALID";
+    case "CSRF_TOKEN_MISMATCH":
+      return "CSRF_TOKEN_MISMATCH";
+    default:
+      break;
+  }
 
   switch (code) {
     case "PASSWORD_CHANGE_REQUIRED":
@@ -719,13 +782,18 @@ function normalizeAuthErrorCode(
       return "SESSION_EXPIRED";
     case "AUTHENTICATION_REQUIRED":
       if (context === "login") return "INVALID_CREDENTIALS";
-      if (context === "change_password" && lowerMessage.includes("current password")) {
+      if (
+        (context === "change_password" || context === "mfa_recovery_regenerate") &&
+        lowerMessage.includes("current password")
+      ) {
         return "INVALID_CURRENT_PASSWORD";
       }
       if (
         context === "change_password" ||
         context === "mfa_enroll" ||
-        context === "mfa_verify"
+        context === "mfa_verify" ||
+        context === "mfa_recovery_regenerate" ||
+        context === "logout_all"
       ) {
         return "SESSION_EXPIRED";
       }
@@ -733,6 +801,9 @@ function normalizeAuthErrorCode(
     case "BAD_REQUEST":
       if (context === "mfa_enroll" && lowerMessage.includes("already enabled")) {
         return "MFA_ALREADY_ENABLED";
+      }
+      if (context === "mfa_recovery_regenerate" && lowerMessage.includes("not enabled")) {
+        return "MFA_NOT_ENABLED";
       }
       if (
         context === "mfa_verify" &&
@@ -767,13 +838,18 @@ function normalizeAuthErrorCode(
   if (apiError.statusCode === 401) {
     if (context === "login") return "INVALID_CREDENTIALS";
     if (context === "refresh") return "SESSION_EXPIRED";
-    if (context === "change_password" && lowerMessage.includes("current password")) {
+    if (
+      (context === "change_password" || context === "mfa_recovery_regenerate") &&
+      lowerMessage.includes("current password")
+    ) {
       return "INVALID_CURRENT_PASSWORD";
     }
     if (
       context === "change_password" ||
       context === "mfa_enroll" ||
-      context === "mfa_verify"
+      context === "mfa_verify" ||
+      context === "mfa_recovery_regenerate" ||
+      context === "logout_all"
     ) {
       return "SESSION_EXPIRED";
     }
@@ -790,6 +866,9 @@ function normalizeAuthErrorCode(
   if (apiError.statusCode === 422 || apiError.statusCode === 400) {
     if (context === "mfa_enroll" && lowerMessage.includes("already enabled")) {
       return "MFA_ALREADY_ENABLED";
+    }
+    if (context === "mfa_recovery_regenerate" && lowerMessage.includes("not enabled")) {
+      return "MFA_NOT_ENABLED";
     }
     if (
       context === "mfa_verify" &&
@@ -841,6 +920,15 @@ function formatSafeAuthErrorMessage(
       return "Your MFA enrollment setup has expired or was not found. Generate a new setup key to try again.";
     case "MFA_ALREADY_ENABLED":
       return "Multi-factor authentication is already enabled on this account.";
+    case "MFA_NOT_ENABLED":
+      return "Multi-factor authentication is not enabled on this account.";
+    case "CSRF_TOKEN_EXPIRED":
+      return "Your security token has expired. Refresh your authenticated session or sign in again before retrying.";
+    case "CSRF_TOKEN_MISSING":
+      return "Your security token is unavailable. Refresh the page or sign in again before retrying.";
+    case "CSRF_TOKEN_INVALID":
+    case "CSRF_TOKEN_MISMATCH":
+      return "Your security token could not be verified. Refresh your session or sign in again before retrying.";
     case "MFA_CHALLENGE_EXPIRED":
       return "Your verification challenge has expired. Please sign in again.";
     case "MFA_CHALLENGE_LOCKED":
@@ -956,6 +1044,40 @@ export function mapBackendUserToPlatformUser(
   };
 }
 
+export const platformAccountLifecycleActionSchema = z.enum([
+  "ACTIVATE",
+  "SUSPEND",
+  "REACTIVATE",
+  "DISABLE",
+  "UNLOCK",
+]);
+
+export const platformAccountLifecyclePayloadSchema = z
+  .object({
+    reason: z.string().trim().min(3, "Reason must be at least 3 characters.").max(500).optional(),
+  })
+  .strict();
+
+export const platformAccountLifecycleResponseDataSchema = z.object({
+  userId: z.string().trim().min(1),
+  pool: z.enum(["platform", "tenant"]),
+  previousStatus: platformBackendUserStatusSchema,
+  newStatus: platformBackendUserStatusSchema,
+  revokedSessionCount: z.number().int().min(0),
+  actorRank: z.number().int().min(0).optional(),
+  targetRank: z.number().int().min(0).optional(),
+});
+
+export interface PlatformAccountLifecycleApiResult {
+  userId: string;
+  pool: "platform" | "tenant";
+  previousStatus: PlatformBackendUserStatus;
+  newStatus: PlatformBackendUserStatus;
+  revokedSessionCount: number;
+  actorRank?: number;
+  targetRank?: number;
+}
+
 export function buildPlatformSessionFromBackend(params: {
   sessionId: string;
   user: PlatformBackendAuthUser;
@@ -966,17 +1088,35 @@ export function buildPlatformSessionFromBackend(params: {
   mustChangePassword: boolean;
   authz?: PlatformMyAuthzSnapshotDto;
 }): PlatformSession {
-  const permissionIds = params.authz ? [...params.authz.effectivePermissions] : [];
+  const rawPermissionIds = params.authz ? [...params.authz.effectivePermissions] : [];
+  const partitioned = partitionPlatformPermissions(rawPermissionIds);
   const roleDetails: PlatformRole[] = (params.authz?.roles ?? []).map((r) => ({
     id: r.roleKey,
     name: r.roleName,
     description: "",
     category: r.isSystem === false ? "custom" : "system",
     isSystemManaged: r.isSystem !== false,
-    isPrivileged: Boolean(r.isSystemCritical),
-    permissions: permissionIds,
+    isSystemCritical: Boolean(r.isSystemCritical),
+    isPrivileged:
+      Boolean(r.isSystemCritical) ||
+      resolveCanonicalPlatformRoleRank(r.roleKey, { isSystemCritical: r.isSystemCritical }) >= 40,
+    rank: resolveCanonicalPlatformRoleRank(r.roleKey, {
+      isSystemCritical: r.isSystemCritical,
+    }),
+    permissions: [...rawPermissionIds],
+    effectivePermissions: [...rawPermissionIds],
     createdAt: "",
   }));
+
+  const resolvedPermissions = partitioned.active
+    .map((key) => CANONICAL_PERMISSION_BY_KEY.get(key))
+    .filter((def): def is NonNullable<typeof def> => Boolean(def))
+    .map(toUiPlatformPermission);
+
+  const deprecatedPermissions = partitioned.deprecated
+    .map((key) => CANONICAL_PERMISSION_BY_KEY.get(key))
+    .filter((def): def is NonNullable<typeof def> => Boolean(def))
+    .map(toUiPlatformPermission);
 
   const effectivePermissions: EffectivePermissionsSummary = {
     userId: params.user.id,
@@ -984,12 +1124,13 @@ export function buildPlatformSessionFromBackend(params: {
     userEmail: params.user.email,
     assignedRoleIds: params.roles,
     assignedRoles: roleDetails,
-    effectivePermissions: [],
-    privilegedPermissions: [],
+    effectivePermissions: resolvedPermissions,
+    privilegedPermissions: resolvedPermissions.filter((p) => p.isPrivileged),
+    deprecatedPermissions,
     inheritedFrom: {},
     invalidRoleReferences: [],
-    invalidPermissionReferences: [],
-    totalPermissionCount: permissionIds.length,
+    invalidPermissionReferences: [...partitioned.unknown, ...partitioned.invalid],
+    totalPermissionCount: resolvedPermissions.length,
     isSuperAdmin: params.roles.some((r) => r === "platform_owner" || r === "super_admin"),
   };
 
@@ -1000,7 +1141,11 @@ export function buildPlatformSessionFromBackend(params: {
     roles: [...params.roles],
     roleDetails,
     effectivePermissions,
-    permissionIds,
+    // Preserve exact reported permission keys (no silent stripping); `hasPlatformPermission`
+    // and `resolveEffectivePlatformPermissions` fail closed on deprecated/unknown/invalid keys.
+    permissionIds: rawPermissionIds,
+    unknownPermissionIds: partitioned.unknown,
+    deprecatedPermissionIds: partitioned.deprecated,
     issuedAt: new Date().toISOString(),
     expiresAt: params.expiresAt ?? "",
     refreshExpiresAt: params.refreshExpiresAt,
@@ -1497,6 +1642,66 @@ export const platformAuthApi = {
     }
   },
 
+  async logoutAll(options?: PlatformRequestOptions): Promise<PlatformLogoutAllApiResult> {
+    try {
+      const response = await platformApiClient.post<unknown>(
+        PLATFORM_AUTH_ENDPOINTS.LOGOUT_ALL,
+        {},
+        { ...options, skipAuthRefresh: true }
+      );
+      if (response?.success !== true || response.data === undefined) {
+        throw new PlatformAuthApiError({
+          message: "Malformed response received from platform logout-all endpoint.",
+          statusCode: 502,
+          code: "INVALID_RESPONSE",
+        });
+      }
+      return parseWithSchema(
+        platformLogoutAllResponseDataSchema,
+        response.data,
+        PLATFORM_AUTH_ENDPOINTS.LOGOUT_ALL
+      );
+    } catch (error) {
+      throw normalizePlatformAuthError(error, "logout_all");
+    }
+  },
+
+  async regenerateMfaRecoveryCodes(
+    payload: { currentPassword: string; code: string },
+    options?: PlatformRequestOptions
+  ): Promise<PlatformMfaRegenerateCodesApiResult> {
+    const validPayload = validateRequest(platformMfaRegenerateCodesRequestPayloadSchema, {
+      currentPassword: payload.currentPassword,
+      code: payload.code.trim(),
+    });
+
+    try {
+      const response = await platformApiClient.post<unknown>(
+        PLATFORM_AUTH_ENDPOINTS.MFA_RECOVERY_CODES_REGENERATE,
+        validPayload,
+        { ...options, skipAuthRefresh: true }
+      );
+      if (response?.success !== true || response.data === undefined) {
+        throw new PlatformAuthApiError({
+          message:
+            "Malformed response received from MFA recovery-code regeneration endpoint.",
+          statusCode: 502,
+          code: "INVALID_RESPONSE",
+        });
+      }
+      const parsed = parseWithSchema(
+        platformMfaRegenerateCodesResponseDataSchema,
+        response.data,
+        PLATFORM_AUTH_ENDPOINTS.MFA_RECOVERY_CODES_REGENERATE
+      );
+      return {
+        recoveryCodes: [...parsed.recoveryCodes],
+      };
+    } catch (error) {
+      throw normalizePlatformAuthError(error, "mfa_recovery_regenerate");
+    }
+  },
+
   async getMe(options?: PlatformRequestOptions): Promise<PlatformSessionIdentityDto> {
     try {
       const response = await platformApiClient.get<unknown>(
@@ -1705,6 +1910,47 @@ export const platformAuthApi = {
       };
     } catch (error) {
       throw normalizePlatformAuthError(error, "sessions_revoke_others");
+    }
+  },
+
+  async transitionPlatformAccountLifecycle(
+    userId: string,
+    action: "ACTIVATE" | "SUSPEND" | "REACTIVATE" | "DISABLE" | "UNLOCK",
+    payload?: { reason?: string },
+    options?: PlatformRequestOptions
+  ): Promise<PlatformAccountLifecycleApiResult> {
+    const validUserId = validateRequest(platformSessionIdParamSchema, userId.trim());
+    const validAction = validateRequest(platformAccountLifecycleActionSchema, action);
+    const validBody = validateRequest(
+      platformAccountLifecyclePayloadSchema,
+      payload?.reason !== undefined ? { reason: payload.reason } : {}
+    );
+    const actionSegment = validAction.toLowerCase();
+
+    try {
+      const response = await platformApiClient.post<unknown>(
+        `${PLATFORM_AUTH_ENDPOINTS.ACCOUNT_LIFECYCLE_BASE}/${encodeURIComponent(validUserId)}/${actionSegment}`,
+        validBody,
+        {
+          ...options,
+          retries: 0,
+          retryOnAuthRefresh: false,
+        }
+      );
+      if (response?.success !== true || response.data === undefined) {
+        throw new PlatformAuthApiError({
+          message: "Malformed response received from account lifecycle endpoint.",
+          statusCode: 502,
+          code: "INVALID_RESPONSE",
+        });
+      }
+      return parseWithSchema(
+        platformAccountLifecycleResponseDataSchema,
+        response.data,
+        `${PLATFORM_AUTH_ENDPOINTS.ACCOUNT_LIFECYCLE_BASE}/:userId/${actionSegment}`
+      );
+    } catch (error) {
+      throw normalizePlatformAuthError(error, "account_lifecycle");
     }
   },
 };

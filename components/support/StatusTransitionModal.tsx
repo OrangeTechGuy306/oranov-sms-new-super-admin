@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useId, useRef, useState } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { SupportTicket, SupportTicketStatus } from '@/lib/types/support-desk';
 import { getValidTicketTransitions } from '@/lib/support/evaluator';
 import { X, CheckCircle, AlertCircle, ArrowRight } from 'lucide-react';

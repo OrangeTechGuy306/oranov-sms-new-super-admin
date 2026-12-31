@@ -12,6 +12,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  Edit3,
   Info,
   Layers,
   Package,
@@ -19,6 +20,11 @@ import {
   History,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import {
+  PlanEditModal,
+  PlanFeaturesModal,
+} from "@/components/catalog/PlanManagementModals";
+import { usePlatformAuth } from "@/components/providers/PlatformAuthContext";
 import { SubscriptionNavTabs } from "@/components/monetization/SubscriptionNavTabs";
 import { AlertBanner } from "@/components/ui/AlertBanner";
 import { Badge } from "@/components/ui/Badge";
@@ -82,6 +88,12 @@ function associationBadge(association: CatalogItemAssociationState) {
 }
 
 export function PlanDetailLiveView({ planId }: { planId: string }) {
+  const { authState, can } = usePlatformAuth();
+  const canManagePlans =
+    authState === "AUTHENTICATED" && can("billing.subscriptions.manage");
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showFeaturesModal, setShowFeaturesModal] = useState(false);
+
   const state = useBillingPlanDetail(planId);
   const [featureSearch, setFeatureSearch] = useState("");
   const [moduleSearch, setModuleSearch] = useState("");
@@ -121,12 +133,35 @@ export function PlanDetailLiveView({ planId }: { planId: string }) {
     <div className="space-y-6">
       <PageHeader
         title={detail ? `Plan: ${detail.plan.name}` : `Plan Detail: ${planId}`}
-        description="Read-only commercial configuration, feature associations, module entitlements, and version history."
+        description="Commercial configuration, feature associations, module entitlements, and version history."
         backUrl="/subscriptions/plans"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            {canManagePlans ? "Live API" : "Live API • Read-Only"}
           </Badge>
+        }
+        actions={
+          canManagePlans && detail ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={detail.plan.backendStatus.toUpperCase() === "ARCHIVED"}
+                onClick={() => setShowFeaturesModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-semibold hover:bg-muted disabled:opacity-50 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                Manage Features
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowEditModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                Edit Plan
+              </button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -136,7 +171,11 @@ export function PlanDetailLiveView({ planId }: { planId: string }) {
         lastUpdatedAt={state.lastUpdatedAt}
         isRefreshing={state.isRefreshing}
         onRefresh={state.permitted ? state.refresh : undefined}
-        note="Read-only plan specification — editing prices, limits, visibility, status, or feature associations is disabled."
+        note={
+          canManagePlans
+            ? "Plan updates and feature mapping edits create atomic version snapshots and invalidate subscriber entitlement caches."
+            : "Read-only plan specification — editing requires billing.subscriptions.manage."
+        }
       />
 
       {!state.permitted || state.status === "forbidden" ? (
@@ -671,6 +710,23 @@ export function PlanDetailLiveView({ planId }: { planId: string }) {
             </section>
           </div>
         </div>
+      )}
+
+      {canManagePlans && detail && (
+        <>
+          <PlanEditModal
+            isOpen={showEditModal}
+            onClose={() => setShowEditModal(false)}
+            detail={detail}
+            onSaved={state.refresh}
+          />
+          <PlanFeaturesModal
+            isOpen={showFeaturesModal}
+            onClose={() => setShowFeaturesModal(false)}
+            detail={detail}
+            onSaved={state.refresh}
+          />
+        </>
       )}
     </div>
   );

@@ -1,7 +1,13 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { platformStore, PlatformMetrics } from '@/lib/data/platform-store';
+import {
+  PlatformStoreContext,
+  usePlatformStore,
+  type ToastMessage,
+} from './platformStoreCore';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { useOptionalPlatformAuth } from './PlatformAuthContext';
 import { hasAnyPlatformPermission, hasPlatformPermission } from '@/lib/iam/rbac';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
@@ -156,14 +162,10 @@ import {
 } from '@/lib/modules/types';
 import { ModuleRegistryMetrics } from '@/lib/data/platform-store';
 
-export interface ToastMessage {
-  id: string;
-  type: 'success' | 'error' | 'info' | 'warning';
-  title: string;
-  message?: string;
-}
+export type { ToastMessage };
+export { usePlatformStore };
 
-interface PlatformStoreContextType {
+export interface PlatformStoreContextType {
   metrics: PlatformMetrics;
   moduleMetrics: ModuleRegistryMetrics;
   organizations: Organization[];
@@ -521,7 +523,7 @@ interface PlatformStoreContextType {
   ) => { success: boolean; exception?: OperationalExceptionRecord; error?: string };
 }
 
-const PlatformStoreContext = createContext<PlatformStoreContextType | undefined>(undefined);
+
 
 
 
@@ -536,6 +538,7 @@ export function PlatformStoreProvider({ children }: { children: React.ReactNode 
   const actorPerms = authCtx?.permissions || [];
 
   useEffect(() => {
+    if (getPlatformDataSourceMode() === 'api') return;
     const unsubscribe = platformStore.subscribe(() => {
       setVersion((v) => v + 1);
     });
@@ -1255,6 +1258,13 @@ export function PlatformStoreProvider({ children }: { children: React.ReactNode 
   ) => {
     const err = guardPerm('organizations.lifecycle.manage', 'execute simulated provisioning');
     if (err) return { success: false, status: 'needs_attention' as ProvisioningStatus, error: err };
+    if (getPlatformDataSourceMode() === 'api') {
+      return {
+        success: false,
+        status: 'needs_attention' as ProvisioningStatus,
+        error: 'Simulated provisioning is disabled in live API mode.',
+      };
+    }
     const normalized =
       typeof optionsOrForceFail === 'boolean'
         ? { forceFail: optionsOrForceFail, actor: getActorMetadata() }
@@ -1283,8 +1293,11 @@ export function PlatformStoreProvider({ children }: { children: React.ReactNode 
   };
 
   const resetSimulatedProvisioning = (orgId: string) => {
-    const err = guardPerm('tenants.provisioning.simulate', 'reset simulated provisioning');
+    const err = guardPerm('tenants.provisioning.dry_run', 'reset simulated provisioning');
     if (err) return { success: false };
+    if (getPlatformDataSourceMode() === 'api') {
+      return { success: false };
+    }
     const res = platformStore.resetSimulatedProvisioning(orgId);
     if (res.success) {
       addToast({
@@ -1986,7 +1999,10 @@ export function PlatformStoreProvider({ children }: { children: React.ReactNode 
     getCampuses: () => platformStore.getCampuses(),
     getCampusesByOrgId: (orgId: string) => platformStore.getCampusesByOrgId(orgId),
     getCampusById: (id: string) => platformStore.getCampusById(id),
-    getSimulatedEvents: (orgId?: string) => platformStore.getSimulatedEvents(orgId),
+    getSimulatedEvents: (orgId?: string) =>
+      getPlatformDataSourceMode() === 'api'
+        ? []
+        : platformStore.getSimulatedEvents(orgId),
     createOrganization,
     updateOrganization,
     setOrganizationStatus,
@@ -3223,12 +3239,4 @@ export function PlatformStoreProvider({ children }: { children: React.ReactNode 
       </div>
     </PlatformStoreContext.Provider>
   );
-}
-
-export function usePlatformStore() {
-  const context = useContext(PlatformStoreContext);
-  if (!context) {
-    throw new Error('usePlatformStore must be used within a PlatformStoreProvider');
-  }
-  return context;
 }

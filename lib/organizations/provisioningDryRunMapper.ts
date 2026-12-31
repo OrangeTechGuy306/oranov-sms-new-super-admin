@@ -54,6 +54,7 @@ export type DryRunErrorKind =
   | 'auth_expired'
   | 'session_refreshed_retry'
   | 'session_refresh_failed'
+  | 'csrf_error'
   | 'permission_denied'
   | 'not_found'
   | 'validation_error'
@@ -326,6 +327,18 @@ export function classifyProvisioningDryRunError(
           'Your platform session is missing or has expired. Sign in again to preview provisioning readiness.',
         statusCode: 401,
         code: error.code,
+        canManuallyRetry: false,
+      };
+    }
+
+    if (error.statusCode === 403 && error.isCsrfError()) {
+      return {
+        kind: 'csrf_error',
+        title: 'Security Verification Failed (CSRF)',
+        message:
+          'Your CSRF security token was missing, expired, or invalid. Refresh the page to renew your security cookie before running the preview again. No automatic replay was attempted.',
+        statusCode: 403,
+        code: error.getCsrfReasonCode() ?? error.code,
         canManuallyRetry: false,
       };
     }

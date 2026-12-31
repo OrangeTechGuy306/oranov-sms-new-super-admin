@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useId, useMemo, useRef, useState } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { useDialogA11y } from '@/hooks/useDialogA11y';
 import {
   CustomerSuccessAccountSummary,

@@ -11,6 +11,8 @@ import {
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9._:-]{8,128}$/;
+export const PLATFORM_CSRF_COOKIE_NAME = "sms_platform_csrf";
+export const PLATFORM_CSRF_HEADER_NAME = "X-CSRF-Token";
 
 const FORBIDDEN_TENANT_HEADERS = new Set([
   "x-tenant-id",
@@ -18,6 +20,68 @@ const FORBIDDEN_TENANT_HEADERS = new Set([
 ]);
 
 const SAFE_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Safely reads the backend's non-HttpOnly double-submit CSRF cookie
+ * (`sms_platform_csrf`) from `document.cookie` in browser environments.
+ *
+ * SECURITY BOUNDARIES:
+ * - Safe during SSR, static rendering, and non-DOM test environments.
+ * - Never throws, logs, caches permanently, or persists the token in browser storage.
+ * - Never fabricates a fallback token when the cookie is missing or malformed.
+ */
+export function readPlatformCsrfCookie(): string | null {
+  if (typeof document === "undefined" || typeof document.cookie !== "string") {
+    return null;
+  }
+  const cookieHeader = document.cookie;
+  if (!cookieHeader) {
+    return null;
+  }
+
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const eqIndex = part.indexOf("=");
+    if (eqIndex <= 0) {
+      continue;
+    }
+    const name = part.slice(0, eqIndex).trim();
+    if (name !== PLATFORM_CSRF_COOKIE_NAME) {
+      continue;
+    }
+    const rawValue = part.slice(eqIndex + 1).trim();
+    if (!rawValue) {
+      return null;
+    }
+    const unquoted =
+      rawValue.startsWith('"') && rawValue.endsWith('"') && rawValue.length >= 2
+        ? rawValue.slice(1, -1)
+        : rawValue;
+    if (!unquoted) {
+      return null;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(unquoted).trim();
+    } catch {
+      return null;
+    }
+    if (!decoded || /[\r\n\0]/.test(decoded)) {
+      return null;
+    }
+    return decoded;
+  }
+
+  return null;
+}
+
+function redactTokenFromMessage(message: string): string {
+  const token = readPlatformCsrfCookie();
+  if (!token || token.length < 8 || !message.includes(token)) {
+    return message;
+  }
+  return message.split(token).join("[REDACTED]");
+}
 
 const AUTH_REFRESH_EXCLUDED_PATHS = new Set([
   "/auth/login",
@@ -34,6 +98,7 @@ const AUTH_REFRESH_EXCLUDED_PATHS = new Set([
   "/auth/change-password",
   "/auth/mfa/enroll",
   "/auth/mfa/verify",
+  "/auth/mfa/recovery-codes/regenerate",
 ]);
 
 const NON_REFRESHABLE_AUTH_CODES = new Set([
@@ -107,9 +172,13 @@ export interface PlatformRequestOptions {
    */
   retryOnAuthRefresh?: boolean;
   /**
-   * Opt-in retry count for transient failures (network, 408, 429, 502, 503, 504).
-   * Defaults to 0 and is strictly enforced ONLY for safe methods (GET/HEAD) or
-   * mutations with an explicit `idempotencyKey`.
+   * Opt-in retry count for transient failures (network, 408, 502, 503, 504)
+   * on safe read methods (GET/HEAD) ONLY.
+   * Defaults to 0.
+   * - HTTP 429 Too Many Requests is NEVER automatically retried.
+   * - Non-safe mutations (POST/PUT/PATCH/DELETE), including idempotent
+   *   financial, approval, security, and provisioning mutations, are NEVER
+   *   automatically retried on 429 or 503.
    */
   retries?: number;
   /** Base backoff delay in ms for opted-in transient retries (default 250). */
@@ -148,6 +217,12 @@ export interface PlatformFileDownloadResult {
   etag?: string;
   auditExportId?: string;
   auditExportSha256?: string;
+  auditExportLimit?: number;
+  auditExportRowCount?: number;
+  auditExportTotalMatched?: number;
+  auditExportTruncated?: boolean;
+  auditExportReceiptCreated?: boolean;
+  deprecation?: string;
 }
 
 interface NormalizedRefreshResult {
@@ -189,22 +264,26 @@ function parseRetryAfterSeconds(
 ): number | undefined {
   if (headerValue) {
     const trimmed = headerValue.trim();
-    const numeric = Number(trimmed);
-    if (Number.isFinite(numeric) && numeric >= 0) {
-      return Math.max(1, Math.ceil(numeric));
+    if (/^\d+$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (Number.isSafeInteger(numeric) && numeric > 0) {
+        return numeric;
+      }
+      return undefined;
     }
-    const parsedDate = Date.parse(trimmed);
-    if (!Number.isNaN(parsedDate)) {
-      const diffSeconds = (parsedDate - Date.now()) / 1000;
+    // RFC 9110 HTTP-date format (only accept valid future timestamps).
+    if (!/^[+-]?\d/.test(trimmed) && !Number.isNaN(Date.parse(trimmed))) {
+      const diffSeconds = (Date.parse(trimmed) - Date.now()) / 1000;
       if (diffSeconds > 0) {
-        return Math.max(1, Math.ceil(diffSeconds));
+        return Math.ceil(diffSeconds);
       }
     }
+    return undefined;
   }
   if (details && typeof details === "object") {
     const candidate = (details as Record<string, unknown>).retryAfterSeconds;
     if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
-      return Math.max(1, Math.ceil(candidate));
+      return Math.ceil(candidate);
     }
   }
   return undefined;
@@ -248,6 +327,22 @@ function stripHtmlAndTruncate(rawText: string, maxLength = 240): string {
   return collapsed.length > maxLength
     ? `${collapsed.slice(0, maxLength - 3)}...`
     : collapsed;
+}
+
+function parseOptionalNonNegInt(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+function parseOptionalBooleanHeader(raw: string | undefined): boolean | undefined {
+  if (!raw) return undefined;
+  const norm = raw.trim().toLowerCase();
+  if (norm === "true") return true;
+  if (norm === "false") return false;
+  return undefined;
 }
 
 function extractHeadersRecord(headers: Headers): Record<string, string> {
@@ -334,6 +429,7 @@ export class PlatformApiClient {
   }
 
   private buildHeaders(
+    method: string,
     options: PlatformRequestOptions,
     hasBody: boolean,
     isRawBody: boolean,
@@ -394,6 +490,15 @@ export class PlatformApiClient {
 
     if (this.accessToken && !hasHeader("authorization")) {
       headers["Authorization"] = `Bearer ${this.accessToken}`;
+    }
+
+    // Attach the live double-submit CSRF cookie on every non-safe request.
+    // Re-read on each call so rotated cookies after login/refresh apply immediately.
+    if (!SAFE_HTTP_METHODS.has(method.toUpperCase()) && !hasHeader("x-csrf-token")) {
+      const csrfToken = readPlatformCsrfCookie();
+      if (csrfToken) {
+        headers[PLATFORM_CSRF_HEADER_NAME] = csrfToken;
+      }
     }
 
     return headers;
@@ -515,6 +620,7 @@ export class PlatformApiClient {
     } else {
       message = response.statusText || `HTTP ${response.status} error`;
     }
+    message = redactTokenFromMessage(message);
 
     const code = typeof parsed?.code === "string" ? parsed.code : undefined;
     const errors =
@@ -636,21 +742,19 @@ export class PlatformApiClient {
 
   private canRetryTransient(
     method: string,
-    apiError: PlatformApiError,
-    options: PlatformRequestOptions
+    apiError: PlatformApiError
   ): boolean {
     const upperMethod = method.toUpperCase();
     const isSafe = upperMethod === "GET" || upperMethod === "HEAD";
-    const hasIdempotencyKey = Boolean(options.idempotencyKey?.trim());
-    if (!isSafe && !hasIdempotencyKey) {
+    // Never automatically retry mutations (even idempotent ones) or 429 responses.
+    if (!isSafe) {
       return false;
     }
-    if (apiError.isCancelled()) {
+    if (apiError.statusCode === 429 || apiError.isCancelled()) {
       return false;
     }
     return (
       apiError.statusCode === 408 ||
-      apiError.statusCode === 429 ||
       apiError.statusCode === 502 ||
       apiError.statusCode === 503 ||
       apiError.statusCode === 504 ||
@@ -761,11 +865,12 @@ export class PlatformApiClient {
   ): Promise<{ data: T; meta: PlatformResponseMeta }> {
     const startEpoch = this.authEpoch;
     const url = this.buildUrl(endpoint, options.params);
-    const hasBody = body !== undefined && !SAFE_HTTP_METHODS.has(method.toUpperCase());
+    const upperMethod = method.toUpperCase();
+    const hasBody = body !== undefined && !SAFE_HTTP_METHODS.has(upperMethod);
     const rawBody = hasBody && isBodyInit(body);
-    const headers = this.buildHeaders(options, hasBody, rawBody, "application/json");
+    const headers = this.buildHeaders(upperMethod, options, hasBody, rawBody, "application/json");
     const init: RequestInit = {
-      method: method.toUpperCase(),
+      method: upperMethod,
       headers,
       credentials: "include",
       body: hasBody ? (rawBody ? (body as BodyInit) : JSON.stringify(body)) : undefined,
@@ -780,7 +885,7 @@ export class PlatformApiClient {
           ? error
           : new PlatformApiError("Unable to connect to platform API.", 503, "NETWORK_ERROR");
       const maxRetries = Math.max(0, options.retries ?? 0);
-      if (attempt < maxRetries && this.canRetryTransient(method, apiError, options)) {
+      if (attempt < maxRetries && this.canRetryTransient(method, apiError)) {
         const delayMs = (options.retryDelayMs ?? 250) * 2 ** attempt;
         await sleepWithSignal(delayMs, options.signal);
         return this.requestWithRetryMeta<T>(method, endpoint, body, options, attempt + 1);
@@ -847,7 +952,7 @@ export class PlatformApiClient {
       }
 
       const maxRetries = Math.max(0, options.retries ?? 0);
-      if (attempt < maxRetries && this.canRetryTransient(method, apiError, options)) {
+      if (attempt < maxRetries && this.canRetryTransient(method, apiError)) {
         const delayMs = apiError.retryAfterSeconds
           ? Math.min(apiError.retryAfterSeconds * 1000, 10_000)
           : (options.retryDelayMs ?? 250) * 2 ** attempt;
@@ -954,6 +1059,14 @@ export class PlatformApiClient {
     return this.requestWithRetry<PlatformApiResponse<T>>("DELETE", endpoint, undefined, options);
   }
 
+  public deleteWithBody<T>(
+    endpoint: string,
+    body: unknown,
+    options?: PlatformRequestOptions
+  ): Promise<PlatformApiResponse<T>> {
+    return this.requestWithRetry<PlatformApiResponse<T>>("DELETE", endpoint, body, options);
+  }
+
   public async download(
     endpoint: string,
     options: PlatformDownloadOptions = {}
@@ -961,6 +1074,7 @@ export class PlatformApiClient {
     const startEpoch = this.authEpoch;
     const url = this.buildUrl(endpoint, options.params);
     const headers = this.buildHeaders(
+      "GET",
       options,
       false,
       false,
@@ -1044,6 +1158,12 @@ export class PlatformApiClient {
       etag: headerMap["etag"],
       auditExportId: headerMap["x-audit-export-id"],
       auditExportSha256: headerMap["x-audit-export-sha256"],
+      auditExportLimit: parseOptionalNonNegInt(headerMap["x-audit-export-limit"]),
+      auditExportRowCount: parseOptionalNonNegInt(headerMap["x-audit-export-row-count"]),
+      auditExportTotalMatched: parseOptionalNonNegInt(headerMap["x-audit-export-total-matched"]),
+      auditExportTruncated: parseOptionalBooleanHeader(headerMap["x-audit-export-truncated"]),
+      auditExportReceiptCreated: parseOptionalBooleanHeader(headerMap["x-audit-export-receipt-created"]),
+      deprecation: headerMap["deprecation"],
     };
   }
 }

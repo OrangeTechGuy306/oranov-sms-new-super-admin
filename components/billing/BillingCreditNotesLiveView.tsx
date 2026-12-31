@@ -34,6 +34,7 @@ import {
   BillingStatusBadge,
   BillingTenantIdentity,
 } from "./BillingShared";
+import { IssueCreditNoteActionBar } from "./actions/RefundAdjustmentCreditActionsPanels";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
@@ -188,23 +189,25 @@ export function BillingCreditNotesLiveView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Credit Notes Ledger (Read-Only)"
-        description="Read-only credit note visibility backed by GET /api/platform/v1/billing/credit-notes. Balances remain strictly isolated by currency."
+        title="Credit Notes Ledger"
+        description="Credit note ledger and idempotent issuance backed by /api/platform/v1/billing/credit-notes. Balances remain strictly isolated by currency."
         backUrl="/subscriptions/invoices"
         badge={
           <Badge variant="success" size="sm" dot>
-            Live API • Read-Only
+            Live API
           </Badge>
         }
       />
 
       <SubscriptionNavTabs />
 
+      <IssueCreditNoteActionBar onChanged={creditNotes.refresh} />
+
       <BillingReadOnlyNotice
         lastUpdatedAt={creditNotes.lastUpdatedAt}
         isRefreshing={creditNotes.isRefreshing}
         onRefresh={creditNotes.permitted ? creditNotes.refresh : undefined}
-        note="Strictly read-only — no credit-note creation, application, editing, or cancellation controls exist in Phase 87V. Expiration dates are not returned by the current backend schema."
+        note="Credit notes require Idempotency-Key and explicit invoice linking when applied immediately. Expiration dates are not returned by the backend schema."
       />
 
       {!creditNotes.permitted || creditNotes.status === "forbidden" ? (

@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { NotificationRecord, DeliveryStatus, ChannelType, FailureClassification } from '@/lib/types/communications';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { exportDeliveryRecordsToCsv } from '@/lib/communications/exporter';
 import { canRetryNotification } from '@/lib/communications/evaluator';
 import { formatDate } from '@/lib/utils/formatters';

@@ -2,8 +2,9 @@
 
 import React, { useState, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs, TabItem } from '@/components/ui/Tabs';
 import {
@@ -20,6 +21,7 @@ import { AuditGovernanceNotice } from '@/components/audit/AuditGovernanceNotice'
 import { AuditLogSummaryCards } from '@/components/audit/AuditLogSummaryCards';
 import { AuditExplorerTable } from '@/components/audit/AuditExplorerTable';
 import { AuditEventDetailModal } from '@/components/audit/AuditEventDetailModal';
+import { AuditLogsLiveView } from '@/components/audit/AuditLogsLiveView';
 import { AdminActivityTimeline } from '@/components/audit/AdminActivityTimeline';
 import { SecurityEventsWorkspace } from '@/components/audit/SecurityEventsWorkspace';
 import { ComplianceControlInventory } from '@/components/audit/ComplianceControlInventory';
@@ -36,7 +38,7 @@ import {
   Download,
 } from 'lucide-react';
 
-function AuditLogsContent() {
+function AuditLogsMockContent() {
   const { user, can } = usePlatformAuth();
   const canExportLogs = can('audit.logs.export');
   const searchParams = useSearchParams();
@@ -341,9 +343,18 @@ function AuditLogsContent() {
 }
 
 export default function AuditLogsPage() {
+  const showMockWorkspace =
+    process.env.NODE_ENV !== 'production' && getPlatformDataSourceMode() !== 'api';
+
   return (
-    <Suspense fallback={<div className="p-8 text-center text-muted-foreground text-sm">Loading audit logs workspace...</div>}>
-      <AuditLogsContent />
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-muted-foreground text-sm">
+          Loading audit logs workspace...
+        </div>
+      }
+    >
+      {showMockWorkspace ? <AuditLogsMockContent /> : <AuditLogsLiveView />}
     </Suspense>
   );
 }

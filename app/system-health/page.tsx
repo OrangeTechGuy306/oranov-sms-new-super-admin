@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { SystemHealthLiveView } from '@/components/system-health/SystemHealthLiveView';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs, TabItem } from '@/components/ui/Tabs';
 import { Badge } from '@/components/ui/Badge';
@@ -43,7 +45,7 @@ import {
   Clock,
 } from 'lucide-react';
 
-export default function SystemHealthPage() {
+function SystemHealthMockWorkspace() {
   const {
     operationalComponents,
     platformIncidents,
@@ -364,4 +366,26 @@ export default function SystemHealthPage() {
       />
     </div>
   );
+}
+
+export default function SystemHealthPage() {
+  const isApiOrProd =
+    process.env.NODE_ENV === 'production' ||
+    getPlatformDataSourceMode() === 'api';
+
+  if (isApiOrProd) {
+    return (
+      <Suspense
+        fallback={
+          <div className="flex h-64 items-center justify-center text-xs text-muted-foreground">
+            Loading System Health Workspace...
+          </div>
+        }
+      >
+        <SystemHealthLiveView />
+      </Suspense>
+    );
+  }
+
+  return <SystemHealthMockWorkspace />;
 }

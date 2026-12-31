@@ -2,7 +2,7 @@
 
 import React, { useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { SupportTicket } from '@/lib/types/support-desk';
 import { useDialogA11y } from '@/hooks/useDialogA11y';

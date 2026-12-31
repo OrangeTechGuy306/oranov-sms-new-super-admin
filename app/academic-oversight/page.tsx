@@ -5,7 +5,8 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { platformService } from '@/lib/api/platformService';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
-import { getUserFriendlyPlatformError } from '@/lib/api/dataSource';
+import { getPlatformDataSourceMode, getUserFriendlyPlatformError } from '@/lib/api/dataSource';
+import { OversightDomainLiveView } from '@/components/oversight/OversightDomainLiveView';
 import {
   filterAcademicOversightData,
   computeAggregatedAcademicMetrics,
@@ -37,7 +38,7 @@ import {
   ListTree,
 } from 'lucide-react';
 
-export default function AcademicOversightPage() {
+function AcademicOversightMockPage() {
   const { can } = usePlatformAuth();
   const canExport = can('oversight.academics.export');
   // Active filter state
@@ -254,4 +255,14 @@ export default function AcademicOversightPage() {
       />
     </div>
   );
+}
+
+export default function AcademicOversightPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <AcademicOversightMockPage />;
+  }
+  return <OversightDomainLiveView domain="academics" />;
 }

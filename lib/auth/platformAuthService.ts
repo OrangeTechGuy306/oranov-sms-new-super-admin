@@ -24,6 +24,7 @@ import {
 import type {
   PlatformAcceptInvitationPayload,
   PlatformAcceptInvitationResult,
+  PlatformAuthLogoutAllResult,
   PlatformAuthLogoutResult,
   PlatformChangePasswordPayload,
   PlatformChangePasswordResult,
@@ -32,6 +33,7 @@ import type {
   PlatformLoginCredentials,
   PlatformMfaEnrollmentConfirmResult,
   PlatformMfaEnrollmentInitResult,
+  PlatformMfaRegenerateCodesResult,
   PlatformResetPasswordPayload,
   PlatformResetPasswordResult,
   PlatformResetTokenVerification,
@@ -47,12 +49,6 @@ import type {
 import type { PlatformUser } from '@/lib/types/platform-users';
 import { isPlatformMockAuthEnabled } from './platformAuthConfig';
 import { platformAuthFlowService } from './platformAuthFlowService';
-import {
-  buildPlatformSessionFromUser,
-  findPlatformDemoUserByEmail,
-  findPlatformDemoUserById,
-  verifyPlatformDemoCredentials,
-} from './platformDemoAccounts';
 import {
   platformSessionAdapter,
   setPlatformSessionHintCookie,
@@ -397,6 +393,15 @@ class PlatformAuthService {
       };
     }
 
+    if (process.env.NODE_ENV === 'production') {
+      this.currentSession = null;
+      return { status: 'unauthenticated', session: null };
+    }
+    const {
+      buildPlatformSessionFromUser,
+      findPlatformDemoUserByEmail,
+      findPlatformDemoUserById,
+    } = await import('./platformDemoAccounts');
     const matched =
       findPlatformDemoUserById(stored.record.userId) ||
       findPlatformDemoUserByEmail(stored.record.email);
@@ -466,6 +471,7 @@ class PlatformAuthService {
             expiresAt: result.challenge.expiresAt,
             resendCooldownSeconds: result.challenge.resendCooldownSeconds,
             attemptsRemaining: result.challenge.attemptsRemaining,
+            rememberMe: Boolean(credentials.rememberMe),
             simulated: false,
           };
           this.activeChallenge = challenge;
@@ -516,6 +522,16 @@ class PlatformAuthService {
 
     await new Promise((r) => setTimeout(r, 200));
 
+    if (process.env.NODE_ENV === 'production') {
+      return {
+        status: 'error',
+        error: 'Mock platform authentication is disabled in production mode.',
+      };
+    }
+    const {
+      buildPlatformSessionFromUser,
+      verifyPlatformDemoCredentials,
+    } = await import('./platformDemoAccounts');
     const demoMatch = verifyPlatformDemoCredentials(email, password);
     if (!demoMatch) {
       return {
@@ -752,6 +768,13 @@ class PlatformAuthService {
         (remember ? PLATFORM_SESSION_REMEMBER_MS : PLATFORM_SESSION_DEFAULT_MS)
     ).toISOString();
 
+    if (process.env.NODE_ENV === 'production') {
+      return {
+        success: false,
+        error: 'Mock platform authentication is disabled in production mode.',
+      };
+    }
+    const { buildPlatformSessionFromUser } = await import('./platformDemoAccounts');
     const session = buildPlatformSessionFromUser(pending.user, {
       issuedAt,
       expiresAt,
@@ -2055,6 +2078,158 @@ class PlatformAuthService {
     platformAuthFlowService.cancelTwoFactorChallenge();
     platformSessionAdapter.clearSimulatedSession();
     return { backendRevoked: true };
+  }
+
+  public async logoutAll(): Promise<PlatformAuthLogoutAllResult> {
+    if (isPlatformMockAuthEnabled()) {
+      this.authGeneration += 1;
+      this.inFlightInspect = null;
+      this.inFlightRefresh = null;
+      this.currentSession = null;
+      this.pendingTwoFactorSessions.clear();
+      this.activeChallenge = null;
+      platformAuthFlowService.cancelTwoFactorChallenge();
+      platformSessionAdapter.clearSimulatedSession();
+      return {
+        status: 'logged_out_all',
+        backendRevoked: true,
+        revokedSessionCount: 1,
+      };
+    }
+
+    const startGen = this.authGeneration;
+    try {
+      const res = await platformAuthApi.logoutAll();
+      this.authGeneration += 1;
+      this.inFlightInspect = null;
+      this.inFlightRefresh = null;
+      this.currentSession = null;
+      this.pendingTwoFactorSessions.clear();
+      this.activeChallenge = null;
+      return {
+        status: 'logged_out_all',
+        backendRevoked: true,
+        revokedSessionCount: res.revokedSessionCount,
+      };
+    } catch (error) {
+      const authErr =
+        error instanceof PlatformAuthApiError
+          ? error
+          : new PlatformAuthApiError({
+              message: 'Unable to sign out from all devices.',
+              statusCode: 500,
+              code: 'UNKNOWN_ERROR',
+            });
+
+      if (
+        authErr.code === 'SESSION_EXPIRED' ||
+        authErr.code === 'AUTHENTICATION_REQUIRED'
+      ) {
+        if (startGen === this.authGeneration) {
+          this.authGeneration += 1;
+          this.inFlightInspect = null;
+          this.inFlightRefresh = null;
+          this.currentSession = null;
+          this.pendingTwoFactorSessions.clear();
+          this.activeChallenge = null;
+        }
+        return {
+          status: 'session_expired',
+          backendRevoked: false,
+          error: authErr.message,
+          errorCode: authErr.code,
+        };
+      }
+
+      return {
+        status: 'error',
+        backendRevoked: false,
+        error: authErr.message,
+        errorCode: authErr.code,
+      };
+    }
+  }
+
+  public async regenerateMfaRecoveryCodes(payload: {
+    currentPassword: string;
+    code: string;
+  }): Promise<PlatformMfaRegenerateCodesResult> {
+    if (isPlatformMockAuthEnabled()) {
+      return {
+        status: 'error',
+        error:
+          'Recovery-code regeneration requires the live backend authentication API.',
+        errorCode: 'UNKNOWN_ERROR',
+      };
+    }
+
+    const startGen = this.authGeneration;
+    try {
+      // Recovery codes are returned strictly to ephemeral caller state
+      // and are NEVER cached on this service instance or written to browser storage.
+      const res = await platformAuthApi.regenerateMfaRecoveryCodes(payload);
+      if (startGen !== this.authGeneration) {
+        return {
+          status: 'error',
+          error: 'Recovery-code regeneration request was superseded.',
+          errorCode: 'REQUEST_CANCELLED',
+        };
+      }
+      return {
+        status: 'regenerated',
+        recoveryCodes: [...res.recoveryCodes],
+      };
+    } catch (error) {
+      const authErr =
+        error instanceof PlatformAuthApiError
+          ? error
+          : new PlatformAuthApiError({
+              message: 'Unable to regenerate MFA recovery codes.',
+              statusCode: 500,
+              code: 'UNKNOWN_ERROR',
+            });
+
+      if (
+        authErr.code === 'INVALID_CURRENT_PASSWORD' ||
+        authErr.code === 'MFA_INVALID'
+      ) {
+        return {
+          status: 'invalid_credentials',
+          error: authErr.message,
+          errorCode: authErr.code,
+        };
+      }
+      if (authErr.code === 'MFA_NOT_ENABLED') {
+        return {
+          status: 'mfa_not_enabled',
+          error: authErr.message,
+        };
+      }
+      if (
+        authErr.code === 'SESSION_EXPIRED' ||
+        authErr.code === 'AUTHENTICATION_REQUIRED'
+      ) {
+        if (startGen === this.authGeneration) {
+          this.currentSession = null;
+        }
+        return {
+          status: 'session_expired',
+          error: authErr.message,
+        };
+      }
+      if (authErr.code === 'RATE_LIMITED') {
+        return {
+          status: 'rate_limited',
+          error: authErr.message,
+          retryAfterSeconds: authErr.details.retryAfterSeconds,
+        };
+      }
+      return {
+        status: 'error',
+        error: authErr.message,
+        errorCode: authErr.code,
+      };
+    }
   }
 
   public getCachedSession(): PlatformSession | null {

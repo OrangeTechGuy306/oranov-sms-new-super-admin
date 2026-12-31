@@ -188,7 +188,7 @@ export function projectOrganizationToTenantContract(
     provisioningStatus: org.provisioningStatus,
     subscriptionStatus: org.subscriptionStatus,
     paymentStatus: org.paymentStatus,
-    subscriptionPlan: (plan?.tier || org.planId || "starter").toUpperCase(),
+    subscriptionPlan: (plan?.tier || org.planId || "UNASSIGNED").toUpperCase(),
     includedModuleIds: moduleIds,
     features: deriveTenantFeaturesFromModules(moduleIds),
     campuses: campuses

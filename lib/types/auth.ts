@@ -75,6 +75,54 @@ export interface PlatformAuthLogoutResult {
   error?: string;
 }
 
+export type PlatformAuthLogoutAllResult =
+  | {
+      status: 'logged_out_all';
+      backendRevoked: true;
+      revokedSessionCount: number;
+    }
+  | {
+      status: 'session_expired';
+      backendRevoked: false;
+      error: string;
+      errorCode?: string;
+    }
+  | {
+      status: 'error';
+      backendRevoked: false;
+      error: string;
+      errorCode?: string;
+    };
+
+export type PlatformMfaRegenerateCodesResult =
+  | {
+      status: 'regenerated';
+      recoveryCodes: string[];
+    }
+  | {
+      status: 'invalid_credentials';
+      error: string;
+      errorCode?: string;
+    }
+  | {
+      status: 'mfa_not_enabled';
+      error: string;
+    }
+  | {
+      status: 'session_expired';
+      error: string;
+    }
+  | {
+      status: 'rate_limited';
+      error: string;
+      retryAfterSeconds?: number;
+    }
+  | {
+      status: 'error';
+      error: string;
+      errorCode?: string;
+    };
+
 export interface PlatformLoginCredentials {
   email: string;
   password: string;
@@ -89,6 +137,8 @@ export interface PlatformSession {
   roleDetails: PlatformRole[];
   effectivePermissions: EffectivePermissionsSummary;
   permissionIds: string[];
+  unknownPermissionIds?: string[];
+  deprecatedPermissionIds?: string[];
   issuedAt: string;
   expiresAt: string;
   refreshExpiresAt?: string;
@@ -96,6 +146,23 @@ export interface PlatformSession {
   mfaEnrollmentRequired?: boolean;
   mustChangePassword?: boolean;
   simulated?: boolean;
+}
+
+export type PlatformAccountLifecycleAction =
+  | 'ACTIVATE'
+  | 'SUSPEND'
+  | 'REACTIVATE'
+  | 'DISABLE'
+  | 'UNLOCK';
+
+export interface PlatformAccountLifecycleResult {
+  userId: string;
+  pool: 'platform' | 'tenant';
+  previousStatus: PlatformBackendUserStatus;
+  newStatus: PlatformBackendUserStatus;
+  revokedSessionCount: number;
+  actorRank?: number;
+  targetRank?: number;
 }
 
 export interface PlatformSessionInspectionResult {
@@ -135,6 +202,7 @@ export interface PlatformTwoFactorChallengeState {
   expiresAt: string;
   resendCooldownSeconds: number;
   attemptsRemaining: number;
+  rememberMe?: boolean;
   simulatedRecoveryCodesHint?: string[];
   simulated?: boolean;
   simulatedNotice?: string;

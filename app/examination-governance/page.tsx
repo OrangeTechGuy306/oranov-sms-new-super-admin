@@ -5,7 +5,8 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { platformService } from '@/lib/api/platformService';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
-import { getUserFriendlyPlatformError } from '@/lib/api/dataSource';
+import { getPlatformDataSourceMode, getUserFriendlyPlatformError } from '@/lib/api/dataSource';
+import { OversightDomainLiveView } from '@/components/oversight/OversightDomainLiveView';
 import {
   filterExamGovernanceData,
   computeAggregatedExamMetrics,
@@ -38,7 +39,7 @@ import {
   ListTree,
 } from 'lucide-react';
 
-export default function ExaminationGovernancePage() {
+function ExaminationGovernanceMockPage() {
   const { can } = usePlatformAuth();
   const canExport = can('governance.examinations.export');
   // Active filter state
@@ -268,4 +269,14 @@ export default function ExaminationGovernancePage() {
       />
     </div>
   );
+}
+
+export default function ExaminationGovernancePage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <ExaminationGovernanceMockPage />;
+  }
+  return <OversightDomainLiveView domain="examinations" />;
 }

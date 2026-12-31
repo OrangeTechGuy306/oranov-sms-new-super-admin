@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { CustomerSatisfactionRecord } from '@/lib/types/support-desk';
 import { exportCsatToCsv } from '@/lib/support/exporter';
 import {

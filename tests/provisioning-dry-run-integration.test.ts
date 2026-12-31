@@ -737,8 +737,14 @@ describe('Phase 87I — Super Admin Provisioning Dry-Run Dashboard Integration',
   // -------------------------------------------------------------------------
 
   test('11, 12 & 13. Enforces tenants.provisioning.dry_run strictly; legacy simulate and role names alone are insufficient', () => {
-    // Authorized roles in registry
-    for (const roleId of ['super_admin', 'platform_operator']) {
+    // Authorized roles in canonical backend registry
+    for (const roleId of [
+      'platform_owner',
+      'super_admin',
+      'operations_manager',
+      'platform_operator',
+      'technical_operator',
+    ]) {
       const role = INITIAL_PLATFORM_ROLES.find((r) => r.id === roleId);
       assert.ok(role);
       assert.equal(hasPlatformPermission(role.permissions, PROVISIONING_DRY_RUN_PERMISSION), true);
@@ -752,13 +758,12 @@ describe('Phase 87I — Super Admin Provisioning Dry-Run Dashboard Integration',
       assert.equal(perm.canExecute, true);
     }
 
-    // Unauthorized roles in registry
+    // Unauthorized roles in canonical backend registry
     for (const roleId of [
       'support_lead',
       'billing_admin',
       'compliance_auditor',
       'readonly_auditor',
-      'custom_operations_intern',
     ]) {
       const role = INITIAL_PLATFORM_ROLES.find((r) => r.id === roleId);
       assert.ok(role);

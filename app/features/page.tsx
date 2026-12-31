@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { FeaturesCatalogLiveView } from '@/components/catalog/FeaturesCatalogLiveView';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
@@ -27,7 +29,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
-export default function MasterTenantModuleRegistryPage() {
+function MasterTenantModuleRegistryMockPage() {
   const { hasAnyPermission } = usePlatformAuth();
   const canToggleFeatures = hasAnyPermission(['system.features.toggle', 'modules.registry.manage']);
   const {
@@ -836,4 +838,14 @@ export default function MasterTenantModuleRegistryPage() {
       />
     </div>
   );
+}
+
+export default function MasterTenantModuleRegistryPage() {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    getPlatformDataSourceMode() !== 'api'
+  ) {
+    return <MasterTenantModuleRegistryMockPage />;
+  }
+  return <FeaturesCatalogLiveView />;
 }

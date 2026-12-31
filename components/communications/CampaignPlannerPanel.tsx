@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { CampaignDraft, AudienceScope, ChannelType, CampaignStatus } from '@/lib/types/communications';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { estimateCampaignAudience, renderTemplatePreview } from '@/lib/communications/evaluator';
 import { validateCampaignDraft } from '@/lib/communications/validator';
 import { formatDate } from '@/lib/utils/formatters';

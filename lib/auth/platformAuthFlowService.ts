@@ -6,7 +6,10 @@
  * Strictly frontend simulation only when `isPlatformMockAuthEnabled()` is true.
  */
 
-import { INITIAL_PLATFORM_ROLES } from '@/lib/iam/fixtures';
+import {
+  CANONICAL_PLATFORM_ROLES,
+  toUiPlatformRole,
+} from '@/lib/iam/canonicalCatalog';
 import type {
   PlatformInvitationVerification,
   PlatformResetTokenVerification,
@@ -15,7 +18,6 @@ import type {
   PlatformTwoFactorVerifyResponse,
 } from '@/lib/types/auth';
 import { isPlatformMockAuthEnabled } from './platformAuthConfig';
-import { findPlatformDemoUserByEmail } from './platformDemoAccounts';
 
 interface InternalPlatformTwoFactorChallenge {
   challengeId: string;
@@ -138,7 +140,7 @@ class PlatformAuthFlowService {
       return { valid: false, reason: 'missing' };
     }
 
-    if (!this.mockEnabled) {
+    if (!this.mockEnabled || process.env.NODE_ENV === 'production') {
       return { valid: false, reason: 'invalid' };
     }
 
@@ -154,10 +156,11 @@ class PlatformAuthFlowService {
       return { valid: false, reason: 'invalid' };
     }
 
+    const { findPlatformDemoUserByEmail } = await import('./platformDemoAccounts');
     const invitedUser = findPlatformDemoUserByEmail('priya.s@saas-platform.internal');
-    const roleObj = INITIAL_PLATFORM_ROLES.find(
-      (r) => r.id === (invitedUser?.roleKey || 'readonly_auditor')
-    );
+    const roleKey = invitedUser?.roleKey || 'readonly_auditor';
+    const canonicalRole = CANONICAL_PLATFORM_ROLES.find((r) => r.key === roleKey);
+    const roleObj = canonicalRole ? toUiPlatformRole(canonicalRole) : undefined;
 
     return {
       valid: true,

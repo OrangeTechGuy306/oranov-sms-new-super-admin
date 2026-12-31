@@ -1,20 +1,27 @@
 /**
  * Platform (Super Admin) RBAC Engine, Route Policy Registry & Action Utilities.
  *
- * Strictly bound to the platform IAM definitions (`PlatformPermission` & `PlatformRole`)
- * from `lib/iam/fixtures.ts` and `lib/types/iam.ts`.
+ * Strictly bound to the canonical backend platform IAM catalog (`lib/iam/canonicalCatalog.ts`).
  * Completely isolated from Tenant Dashboard roles and permissions.
  *
  * SECURITY BOUNDARY NOTICE:
  * Controls client console UI visibility and simulated store mutations only.
- * Server middleware / backend APIs must enforce identical authorization server-side.
+ * Server middleware / backend APIs remain the sole authoritative authorization boundary.
  */
 
 import type { PlatformRoleKey } from '@/lib/types/platform-users';
 import {
-  INITIAL_PLATFORM_PERMISSIONS,
-  INITIAL_PLATFORM_ROLES,
-} from './fixtures';
+  ACTIVE_CANONICAL_PERMISSION_KEYS,
+  CANONICAL_PERMISSION_BY_KEY,
+  CANONICAL_PLATFORM_ROLES,
+  CANONICAL_ROLE_BY_KEY,
+  hasInvalidPermissionControlChars,
+  isDeprecatedPlatformPermission,
+  isWildcardPermissionPattern,
+  normalizeCanonicalPlatformRoleKey,
+  partitionPlatformPermissions,
+  toUiPlatformRole,
+} from './canonicalCatalog';
 
 export interface PlatformAccessContext {
   user?: {
@@ -50,18 +57,37 @@ export interface PlatformRoutePolicy {
   deniedRoles?: PlatformRoleKey[];
 }
 
-const KNOWN_PLATFORM_PERMISSION_IDS = new Set(
-  INITIAL_PLATFORM_PERMISSIONS.map((p) => p.id)
-);
-
+/**
+ * Returns true only for active, assignable canonical backend platform permission keys.
+ * Deprecated permissions (e.g. `tenants.provisioning.simulate`), wildcards, and unknown keys return false.
+ */
 export function isKnownPlatformPermission(permissionId: string | undefined | null): boolean {
   if (!permissionId || typeof permissionId !== 'string') return false;
-  return KNOWN_PLATFORM_PERMISSION_IDS.has(permissionId.trim());
+  const trimmed = permissionId.trim();
+  if (!trimmed || trimmed !== permissionId || hasInvalidPermissionControlChars(trimmed)) {
+    return false;
+  }
+  return ACTIVE_CANONICAL_PERMISSION_KEYS.has(trimmed);
 }
 
 /**
- * Resolves effective permissions for a platform actor (FAIL-CLOSED).
- * Unknown users, inactive/suspended accounts, or empty permissions never escalate.
+ * Returns true for any canonical catalog key including deprecated keys (for display/audit only).
+ */
+export function isCatalogPlatformPermission(permissionId: string | undefined | null): boolean {
+  if (!permissionId || typeof permissionId !== 'string') return false;
+  const trimmed = permissionId.trim();
+  if (!trimmed || trimmed !== permissionId || hasInvalidPermissionControlChars(trimmed)) {
+    return false;
+  }
+  return CANONICAL_PERMISSION_BY_KEY.has(trimmed);
+}
+
+/**
+ * Resolves effective active permissions for authorization decisions (FAIL-CLOSED).
+ * - Preserves all 68 valid canonical backend permission keys (no stale 52-key stripping).
+ * - Never grants active access for deprecated, unknown, wildcard, or malformed keys.
+ * - Unknown/deprecated keys from `/rbac/me` remain preserved separately via
+ *   `partitionPlatformPermissions()` and session diagnostics.
  */
 export function resolveEffectivePlatformPermissions(
   context: PlatformAccessContext | undefined | null
@@ -71,13 +97,14 @@ export function resolveEffectivePlatformPermissions(
     return [];
   }
   if (Array.isArray(context.permissions)) {
-    return context.permissions.filter((p) => typeof p === 'string' && KNOWN_PLATFORM_PERMISSION_IDS.has(p));
+    return partitionPlatformPermissions(context.permissions).active;
   }
   return [];
 }
 
 /**
- * Checks whether platform permissions include `requiredPermission` (NO wildcard escalation defaults).
+ * Checks whether platform permissions include `requiredPermission` (FAIL-CLOSED).
+ * Never matches wildcards, deprecated keys, or unknown permission keys.
  */
 export function hasPlatformPermission(
   permissions: readonly string[] | undefined | null,
@@ -88,7 +115,16 @@ export function hasPlatformPermission(
     return false;
   }
   const clean = requiredPermission.trim();
-  if (!KNOWN_PLATFORM_PERMISSION_IDS.has(clean)) {
+  if (
+    !clean ||
+    clean !== requiredPermission ||
+    hasInvalidPermissionControlChars(clean) ||
+    isWildcardPermissionPattern(clean) ||
+    isDeprecatedPlatformPermission(clean)
+  ) {
+    return false;
+  }
+  if (!ACTIVE_CANONICAL_PERMISSION_KEYS.has(clean)) {
     return false;
   }
   return permissions.includes(clean);
@@ -135,7 +171,7 @@ export function hasAnyPlatformRole(
 }
 
 /**
- * Authoritative registry of all 28 Super Admin Console routes + dynamic/nested routes.
+ * Authoritative registry of all 38 Super Admin Console route policies (including dynamic/nested routes).
  */
 export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
@@ -275,7 +311,14 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
     pattern: '/platform-users',
     label: 'Platform Users, Roles & Permissions',
-    anyPermissions: ['iam.users.read', 'iam.roles.read', 'iam.permissions.view'],
+    anyPermissions: [
+      'iam.users.read',
+      'iam.roles.read',
+      'iam.permissions.view',
+      'iam.invitations.read',
+      'iam.break_glass.request',
+      'iam.break_glass.approve',
+    ],
   },
   {
     pattern: '/audit-logs',
@@ -285,7 +328,7 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
     pattern: '/data-governance',
     label: 'Data Governance & Privacy Workflows',
-    anyPermissions: ['audit.logs.read', 'system.maintenance.manage', 'platform.settings.update'],
+    anyPermissions: ['privacy.platform.view'],
   },
   {
     pattern: '/system-health',
@@ -298,9 +341,6 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
     anyPermissions: [
       'communications.notices.read',
       'communications.notices.manage',
-      'system.maintenance.manage',
-      'platform.settings.update',
-      'organizations.update',
     ],
   },
   {
@@ -309,9 +349,6 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
     anyPermissions: [
       'support.tickets.read',
       'support.tickets.manage',
-      'organizations.update',
-      'tenants.campuses.manage',
-      'platform.settings.update',
     ],
   },
   {
@@ -327,7 +364,7 @@ export const PLATFORM_ROUTE_POLICIES: PlatformRoutePolicy[] = [
   {
     pattern: '/integrations',
     label: 'APIs, Webhooks & Integrations',
-    requiredPermissions: ['system.operations.read', 'modules.registry.read'],
+    anyPermissions: ['integrations.hub.read'],
   },
   {
     pattern: '/features',
@@ -523,5 +560,9 @@ export function getSafePlatformHomeRoute(
 }
 
 export function getRoleDefinitionById(roleId: string) {
-  return INITIAL_PLATFORM_ROLES.find((r) => r.id === roleId);
+  const normalized = normalizeCanonicalPlatformRoleKey(roleId);
+  const def = CANONICAL_ROLE_BY_KEY.get(normalized);
+  if (def) return toUiPlatformRole(def);
+  const direct = CANONICAL_PLATFORM_ROLES.find((r) => r.key === roleId);
+  return direct ? toUiPlatformRole(direct) : undefined;
 }

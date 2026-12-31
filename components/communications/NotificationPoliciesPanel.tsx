@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { NotificationPolicy, TemplateCategory, ChannelType, NotificationPriority } from '@/lib/types/communications';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { simulatePolicyEvaluation } from '@/lib/communications/evaluator';
 import { validatePolicyDefinition } from '@/lib/communications/validator';
 import { formatDate } from '@/lib/utils/formatters';

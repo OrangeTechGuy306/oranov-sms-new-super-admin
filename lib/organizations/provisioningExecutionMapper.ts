@@ -58,6 +58,7 @@ export type ExecutionErrorKind =
   | 'auth_expired'
   | 'session_refreshed_retry'
   | 'session_refresh_failed'
+  | 'csrf_error'
   | 'permission_denied'
   | 'not_found'
   | 'idempotency_in_progress'
@@ -485,6 +486,23 @@ export function classifyProvisioningExecutionError(
           'Your platform session expired. Sign in again and check provisioning history before attempting execution.',
         statusCode: 401,
         code: error.code,
+        isUncertainOutcome: false,
+        isConflictBlocked: false,
+        requiresHistoryVerification: false,
+        canRetrySameKey: false,
+        isDeterministicFailure: true,
+        fieldErrors: [],
+      };
+    }
+
+    if (error.statusCode === 403 && error.isCsrfError()) {
+      return {
+        kind: 'csrf_error',
+        title: 'Security Verification Failed (CSRF)',
+        message:
+          'Your CSRF security token was missing, expired, or invalid. No provisioning request was executed and no automatic replay occurred. Refresh the page to renew your security cookie.',
+        statusCode: 403,
+        code: error.getCsrfReasonCode() ?? error.code,
         isUncertainOutcome: false,
         isConflictBlocked: false,
         requiresHistoryVerification: false,

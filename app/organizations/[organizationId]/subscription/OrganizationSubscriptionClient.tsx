@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { OrganizationSubscriptionLiveView } from '@/components/billing/OrganizationSubscriptionLiveView';
 import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';

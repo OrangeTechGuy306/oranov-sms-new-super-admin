@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
 import { ExtendedPlatformSettings } from '@/lib/types/platform-config';

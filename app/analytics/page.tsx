@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
+import { PlatformAnalyticsLiveView } from '@/components/analytics/PlatformAnalyticsLiveView';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs, TabItem } from '@/components/ui/Tabs';
 import { AnalyticsReportingToolbar } from '@/components/analytics/AnalyticsReportingToolbar';
@@ -42,7 +44,7 @@ import {
   Download,
 } from 'lucide-react';
 
-export default function PlatformAnalyticsWorkspacePage() {
+function PlatformAnalyticsMockView() {
   const {
     organizations,
     campuses,
@@ -321,4 +323,11 @@ export default function PlatformAnalyticsWorkspacePage() {
       {activeTab === 'metric_catalog' && <MetricCatalogPanel />}
     </div>
   );
+}
+
+export default function PlatformAnalyticsWorkspacePage() {
+  if (getPlatformDataSourceMode() !== 'api') {
+    return <PlatformAnalyticsMockView />;
+  }
+  return <PlatformAnalyticsLiveView />;
 }

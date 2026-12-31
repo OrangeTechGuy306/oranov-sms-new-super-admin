@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { useOptionalPlatformAuth } from '@/components/providers/PlatformAuthContext';
 import {
   FeatureFlag,

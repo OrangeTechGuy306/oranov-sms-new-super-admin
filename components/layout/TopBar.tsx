@@ -4,8 +4,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from '../providers/ThemeContext';
-import { usePlatformStore } from '../providers/PlatformStoreContext';
+import { usePlatformStore } from '../providers/platformStoreCore';
 import { usePlatformAuth } from '../providers/PlatformAuthContext';
+import { getPlatformDataSourceMode, PlatformApiError } from '@/lib/api/dataSource';
+import { getPlatformFrontendEnvConfig } from '@/lib/config/env';
+import { platformService } from '@/lib/api/platformService';
+import type { PlatformOrganizationSummaryDto } from '@/lib/api/contracts';
+import {
+  PLATFORM_QUICK_FIND_MODULES,
+  buildPlatformBreadcrumbs,
+  resolveChromeEnvironmentBadge,
+} from '@/lib/chrome/platformChromeHelpers';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
 import {
   evaluatePlatformRouteAccess,
@@ -32,46 +41,30 @@ interface TopBarProps {
   mobileMenuOpen?: boolean;
 }
 
-const PLATFORM_MODULES = [
-  { label: 'Platform Overview', href: '/', category: 'Core' },
-  { label: 'Platform Analytics & BI', href: '/analytics', category: 'Executive Analytics' },
-  { label: 'School Organizations Directory', href: '/organizations', category: 'Tenant Management' },
-  { label: 'Onboard New School', href: '/organizations/new', category: 'Tenant Provisioning' },
-  { label: 'Student Information & Admissions Oversight', href: '/student-oversight', category: 'Student Operations' },
-  { label: 'Academic & Curriculum Oversight', href: '/academic-oversight', category: 'Academic Operations' },
-  { label: 'Examinations & CBT Assessment Governance', href: '/examination-governance', category: 'Academic Operations' },
-  { label: 'Subscriptions Hub', href: '/subscriptions', category: 'Billing & Subscriptions' },
-  { label: 'Plan Catalogue', href: '/subscriptions/plans', category: 'Billing & Subscriptions' },
-  { label: 'Invoices & Ledger', href: '/subscriptions/invoices', category: 'Billing & Subscriptions' },
-  { label: 'Payment Monitoring', href: '/subscriptions/payments', category: 'Billing & Subscriptions' },
-  { label: 'Renewals & Trials', href: '/subscriptions/renewals', category: 'Billing & Subscriptions' },
-  { label: 'Monetization Analytics', href: '/subscriptions/analytics', category: 'Billing & Subscriptions' },
-  { label: 'Discount Policies', href: '/subscriptions/discounts', category: 'Billing & Subscriptions' },
-  { label: 'Platform Users, Roles & Permissions', href: '/platform-users', category: 'Governance & Security' },
-  { label: 'Audit Logs & Compliance', href: '/audit-logs', category: 'Governance & Security' },
-  { label: 'Data Governance & Privacy Workflows', href: '/data-governance', category: 'Governance & Security' },
-  { label: 'System Health & Operations', href: '/system-health', category: 'Operations & Maintenance' },
-  { label: 'Administrative Approvals Queue', href: '/approvals', category: 'Operations & Maintenance' },
-  { label: 'Operational Exceptions Queue', href: '/exceptions', category: 'Operations & Maintenance' },
-  { label: 'Communications & Delivery Governance', href: '/communications', category: 'Operations & Maintenance' },
-  { label: 'Support Desk & Customer Success', href: '/support', category: 'Operations & Maintenance' },
-  { label: 'APIs, Webhooks & Integrations', href: '/integrations', category: 'Operations & Maintenance' },
-  { label: 'Feature Availability & Entitlements', href: '/features', category: 'Platform Configuration' },
-  { label: 'Platform Settings & Feature Flags', href: '/settings', category: 'Platform Configuration' },
-  { label: 'Active Sessions & Security', href: '/security/sessions', category: 'Account Security' },
-];
-
 export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
+  const isApiMode = getPlatformDataSourceMode() === 'api';
+  const envConfig = getPlatformFrontendEnvConfig();
+  const envBadge = resolveChromeEnvironmentBadge(isApiMode, envConfig.appEnv);
   const { organizations, subscriptions, plans } = usePlatformStore();
-  const { user, primaryRole, permissions, roleDetails, logout, simulateSessionExpiry } = usePlatformAuth();
+  const { authState, user, primaryRole, permissions, roleDetails, logout, simulateSessionExpiry } = usePlatformAuth();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [liveOrgResults, setLiveOrgResults] = useState<PlatformOrganizationSummaryDto[]>([]);
+  const [liveSearchTerm, setLiveSearchTerm] = useState('');
+  const [liveSearchStatus, setLiveSearchStatus] = useState<'idle' | 'loading' | 'success' | 'forbidden' | 'error'>('idle');
+  const [liveSearchError, setLiveSearchError] = useState<string | null>(null);
+  const liveSearchEpochRef = useRef(0);
+  const liveSearchAbortRef = useRef<AbortController | null>(null);
+
+  const canSearchOrgs = hasPlatformPermission(permissions, 'organizations.read');
+  const trimmedSearch = searchQuery.trim();
 
   // Global '/' keyboard shortcut & Escape dismissal for popovers
   useEffect(() => {
@@ -98,6 +91,58 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
     }
   }, [searchOpen]);
 
+  // Live debounced Quick Find organization search against GET /api/platform/v1/organizations
+  // (matches name, code, slug only — Zero-PII, authorized via organizations.read).
+  useEffect(() => {
+    liveSearchAbortRef.current?.abort();
+    liveSearchAbortRef.current = null;
+
+    if (!isApiMode || !searchOpen || authState !== 'AUTHENTICATED' || trimmedSearch.length < 2 || !canSearchOrgs) {
+      liveSearchEpochRef.current += 1;
+      return;
+    }
+
+    const epoch = ++liveSearchEpochRef.current;
+    const controller = new AbortController();
+    liveSearchAbortRef.current = controller;
+
+    const timer = setTimeout(() => {
+      setLiveSearchStatus('loading');
+      setLiveSearchError(null);
+      platformService
+        .listOrganizationsPaginated(
+          { search: trimmedSearch, page: 1, limit: 8 },
+          { signal: controller.signal, suppressForbiddenHandler: true }
+        )
+        .then(
+          (res) => {
+            if (epoch !== liveSearchEpochRef.current || controller.signal.aborted) return;
+            setLiveOrgResults(res.data);
+            setLiveSearchTerm(trimmedSearch);
+            setLiveSearchStatus('success');
+          },
+          (err) => {
+            if (epoch !== liveSearchEpochRef.current || controller.signal.aborted) return;
+            if (err instanceof PlatformApiError && err.isCancelled()) return;
+            setLiveOrgResults([]);
+            setLiveSearchTerm(trimmedSearch);
+            if (err instanceof PlatformApiError && err.isAuthorizationError()) {
+              setLiveSearchStatus('forbidden');
+              setLiveSearchError('Organization search requires the organizations.read permission.');
+            } else {
+              setLiveSearchStatus('error');
+              setLiveSearchError('Unable to search organizations right now.');
+            }
+          }
+        );
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isApiMode, searchOpen, authState, trimmedSearch, canSearchOrgs]);
+
   // Authenticated platform administrator identity (never defaults silently when unauthenticated)
   const currentUser = user;
   const primaryRoleLabel =
@@ -113,100 +158,36 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
     );
   };
 
-  // Build breadcrumbs from pathname with complete module & parameter mappings
-  const generateBreadcrumbs = () => {
-    const parts = pathname.split('/').filter(Boolean);
-    if (parts.length === 0) {
-      return [{ label: 'Platform Overview', href: '/' }];
-    }
-
-    if (pathname === '/security/sessions') {
-      return [
-        { label: 'Overview', href: '/' },
-        { label: 'Active Sessions & Security', href: '/security/sessions' },
-      ];
-    }
-
-    const breadcrumbs = [{ label: 'Overview', href: '/' }];
-    let cumulativeHref = '';
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      cumulativeHref += `/${part}`;
-
-      let label = part;
-      if (part === 'organizations') label = 'School Organizations';
-      else if (part === 'new') label = 'New';
-      else if (part === 'subscriptions') label = 'Subscriptions Hub';
-      else if (part === 'subscription') label = 'Subscription & Billing';
-      else if (part === 'plans') label = 'Plan Catalogue';
-      else if (part === 'invoices') label = 'Invoices & Ledger';
-      else if (part === 'payments') label = 'Payment Monitoring';
-      else if (part === 'webhooks') label = 'Billing Webhooks';
-      else if (part === 'reconciliation') label = 'Payment Reconciliation';
-      else if (part === 'refunds') label = 'Refunds Monitoring';
-      else if (part === 'adjustments') label = 'Billing Adjustments';
-      else if (part === 'credit-notes') label = 'Credit Notes Ledger';
-      else if (part === 'dunning') label = 'Dunning Monitoring';
-      else if (part === 'renewals') label = 'Renewals & Trials';
-      else if (part === 'analytics') label = cumulativeHref === '/analytics' ? 'Platform Analytics & BI' : 'Monetization Analytics';
-      else if (part === 'discounts') label = 'Discount Policies';
-      else if (part === 'student-oversight') label = 'Student Oversight';
-      else if (part === 'academic-oversight') label = 'Academic Oversight';
-      else if (part === 'examination-governance') label = 'Examination Governance';
-      else if (part === 'integrations') label = 'APIs & Integrations';
-      else if (part === 'platform-users') label = 'Platform Users & Roles';
-      else if (part === 'audit-logs') label = 'Audit Logs & Compliance';
-      else if (part === 'system-health') label = 'System Health & Ops';
-      else if (part === 'approvals') label = 'Administrative Approvals';
-      else if (part === 'exceptions') label = cumulativeHref === '/subscriptions/exceptions' ? 'Billing Exceptions' : 'Operational Exceptions';
-      else if (part === 'communications') label = 'Communications & Delivery';
-      else if (part === 'support') label = 'Support Desk & Tenant Success';
-      else if (part === 'settings') label = 'Platform Settings';
-      else if (part === 'features') label = 'Feature Availability';
-      else if (part === 'data-governance') label = 'Data Governance & Privacy';
-      else {
-        // Dynamic lookups: organization ID, subscription ID, or plan ID
-        const matchedOrg = organizations.find((o) => o.id === part);
-        const matchedSub = subscriptions.find((s) => s.id === part);
-        const matchedPlan = plans.find((p) => p.id === part);
-        if (matchedOrg) {
-          label = matchedOrg.name;
-        } else if (matchedSub) {
-          const subOrg = organizations.find((o) => o.id === matchedSub.organizationId);
-          label = subOrg ? `${subOrg.name} (${matchedSub.id})` : `Subscription (${matchedSub.id})`;
-        } else if (matchedPlan) {
-          label = matchedPlan.name;
-        } else {
-          label = part;
-        }
-      }
-
-      breadcrumbs.push({ label, href: cumulativeHref });
-    }
-
-    return breadcrumbs;
-  };
-
-  const breadcrumbs = generateBreadcrumbs();
+  // Build breadcrumbs strictly from route context (and live-safe labels in API mode)
+  const breadcrumbs = buildPlatformBreadcrumbs(pathname, {
+    isApiMode,
+    mockEntities: isApiMode ? undefined : { organizations, subscriptions, plans },
+  });
 
   const searchResultsOrgs =
-    searchQuery.trim() && hasPlatformPermission(permissions, 'organizations.read')
+    !isApiMode && trimmedSearch && canSearchOrgs
       ? organizations.filter(
           (o) =>
-            o.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            o.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            o.subdomain.toLowerCase().includes(searchQuery.toLowerCase())
+            o.name.toLowerCase().includes(trimmedSearch.toLowerCase()) ||
+            o.code.toLowerCase().includes(trimmedSearch.toLowerCase()) ||
+            o.subdomain.toLowerCase().includes(trimmedSearch.toLowerCase())
         )
       : [];
 
-  const searchResultsModules = searchQuery.trim()
-    ? PLATFORM_MODULES.filter(
+  const liveSearchReady =
+    isApiMode &&
+    searchOpen &&
+    authState === 'AUTHENTICATED' &&
+    canSearchOrgs &&
+    trimmedSearch.length >= 2;
+
+  const searchResultsModules = trimmedSearch
+    ? PLATFORM_QUICK_FIND_MODULES.filter(
         (m) =>
           evaluatePlatformRouteAccess({ user, primaryRole, permissions }, m.href).allowed &&
-          (m.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            m.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            m.href.toLowerCase().includes(searchQuery.toLowerCase()))
+          (m.label.toLowerCase().includes(trimmedSearch.toLowerCase()) ||
+            m.category.toLowerCase().includes(trimmedSearch.toLowerCase()) ||
+            m.href.toLowerCase().includes(trimmedSearch.toLowerCase()))
       )
     : [];
 
@@ -322,7 +303,7 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
                     </div>
                   )}
 
-                  {searchResultsOrgs.length > 0 && (
+                  {!isApiMode && searchResultsOrgs.length > 0 && (
                     <div className="p-1 space-y-1">
                       <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70">
                         School Organizations
@@ -341,7 +322,7 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
                           <div className="min-w-0">
                             <p className="font-semibold text-foreground truncate">{org.name}</p>
                             <p className="text-[10px] text-muted-foreground">
-                              {org.code} • {org.subdomain}.schoolsaas.internal
+                              {org.code} • {org.subdomain}
                             </p>
                           </div>
                           <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
@@ -350,15 +331,85 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
                     </div>
                   )}
 
-                  {searchResultsModules.length === 0 && searchResultsOrgs.length === 0 && searchQuery.trim() && (
-                    <div className="p-4 text-center text-muted-foreground text-xs">
-                      No workspaces or schools found for &ldquo;{searchQuery}&rdquo;
+                  {isApiMode && trimmedSearch && (
+                    <div className="p-1 space-y-1">
+                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70">
+                        School Organizations (Live API)
+                      </div>
+                      {!canSearchOrgs ? (
+                        <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                          Organization search requires the organizations.read permission.
+                        </div>
+                      ) : trimmedSearch.length < 2 ? (
+                        <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                          Type at least 2 characters to search live organizations.
+                        </div>
+                      ) : liveSearchStatus === 'loading' || liveSearchTerm !== trimmedSearch ? (
+                        <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                          Searching live organizations…
+                        </div>
+                      ) : liveSearchStatus === 'forbidden' || liveSearchStatus === 'error' ? (
+                        <div className="px-2 py-2 text-[11px] text-rose-600 dark:text-rose-400">
+                          {liveSearchError || 'Organization search unavailable.'}
+                        </div>
+                      ) : liveOrgResults.length > 0 ? (
+                        liveOrgResults.map((org) => (
+                          <button
+                            key={org.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                              setLiveOrgResults([]);
+                              setLiveSearchTerm('');
+                              setLiveSearchStatus('idle');
+                              router.push(`/organizations/${org.id}`);
+                            }}
+                            className="w-full text-left p-2 hover:bg-muted rounded-lg cursor-pointer flex items-center justify-between transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-foreground truncate">{org.name}</p>
+                              <p className="text-[10px] text-muted-foreground truncate">
+                                {org.code} • {org.slug}
+                              </p>
+                            </div>
+                            <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          </button>
+                        ))
+                      ) : (
+                        <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                          No live organizations matched &ldquo;{trimmedSearch}&rdquo;.
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {!searchQuery.trim() && (
+                  {!isApiMode &&
+                    searchResultsModules.length === 0 &&
+                    searchResultsOrgs.length === 0 &&
+                    trimmedSearch && (
+                      <div className="p-4 text-center text-muted-foreground text-xs">
+                        No workspaces or schools found for &ldquo;{trimmedSearch}&rdquo;
+                      </div>
+                    )}
+
+                  {isApiMode &&
+                    searchResultsModules.length === 0 &&
+                    liveSearchReady &&
+                    liveSearchTerm === trimmedSearch &&
+                    liveSearchStatus === 'success' &&
+                    liveOrgResults.length === 0 && (
+                      <div className="p-3 text-center text-muted-foreground text-[11px]">
+                        No matching workspaces or organizations.
+                      </div>
+                    )}
+
+                  {!trimmedSearch && (
                     <div className="p-3 text-muted-foreground text-[11px] leading-relaxed">
-                      Type to search tenant organizations, governance modules, billing, and settings. Press <kbd className="px-1 py-0.5 rounded bg-muted text-muted-foreground font-mono text-[10px]">ESC</kbd> to exit.
+                      {isApiMode
+                        ? 'Search authorized platform workspaces or live tenant organizations (name, code, or slug). Press '
+                        : 'Type to search tenant organizations, governance modules, billing, and settings. Press '}
+                      <kbd className="px-1 py-0.5 rounded bg-muted text-muted-foreground font-mono text-[10px]">ESC</kbd> to exit.
                     </div>
                   )}
                 </div>
@@ -367,11 +418,18 @@ export function TopBar({ onOpenMobileMenu, mobileMenuOpen = false }: TopBarProps
           )}
         </div>
 
-        {/* Development badge */}
-        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 text-[11px] font-semibold">
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>Frontend Sandbox</span>
-        </div>
+        {/* Verified environment / mode indicator */}
+        {envBadge.isSandbox ? (
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 text-[11px] font-semibold">
+            <ShieldAlert className="w-3.5 h-3.5" />
+            <span>{envBadge.label}</span>
+          </div>
+        ) : (
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-[11px] font-semibold">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+            <span>{envBadge.label}</span>
+          </div>
+        )}
 
         {/* Theme toggle */}
         <button

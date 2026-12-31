@@ -914,6 +914,32 @@ export type PlatformOrganizationOwnerInvitationDto = z.infer<
   typeof platformOrganizationOwnerInvitationSchema
 >;
 
+export const resendOwnerInvitationRequestSchema = z
+  .object({
+    invitationId: z
+      .uuid("Invitation identifier must be a valid UUID.")
+      .optional(),
+  })
+  .strict();
+
+export type ResendOwnerInvitationRequest = z.infer<
+  typeof resendOwnerInvitationRequestSchema
+>;
+
+export const revokeOwnerInvitationRequestSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(3, "Provide a revocation reason of at least 3 characters.")
+      .max(500, "Revocation reason must be 500 characters or fewer."),
+  })
+  .strict();
+
+export type RevokeOwnerInvitationRequest = z.infer<
+  typeof revokeOwnerInvitationRequestSchema
+>;
+
 export const BACKEND_ORG_SUBSCRIPTION_SETUP_STATUSES = [
   "PENDING_COMMERCIAL_SETUP",
   "COMMERCIAL_ACTIVE",
@@ -1607,6 +1633,264 @@ export type PlatformRegistrationReviewItemDto = z.infer<
   typeof platformRegistrationReviewItemSchema
 >;
 
+// ---------------------------------------------------------------------------
+// Platform Organization Management Mutation Contracts (Phase SA-03)
+// Strictly aligned with verified backend schemas:
+// - `backend/src/modules/platform/platform.schemas.ts`
+// - `backend/src/modules/organization/organization.schemas.ts`
+// ---------------------------------------------------------------------------
+
+export const BACKEND_ORG_LIFECYCLE_STATUSES_UPPER = [
+  "DRAFT",
+  "REGISTRATION_PENDING",
+  "ONBOARDING_IN_PROGRESS",
+  "AWAITING_CONFIGURATION",
+  "AWAITING_ACTIVATION",
+  "TRIAL",
+  "ACTIVE",
+  "SUSPENDED",
+  "CANCELLATION_PENDING",
+  "CANCELLED",
+  "ARCHIVED",
+  "CLOSED",
+] as const;
+
+export type BackendOrgLifecycleStatusUpper =
+  (typeof BACKEND_ORG_LIFECYCLE_STATUSES_UPPER)[number];
+
+export const BACKEND_REGISTRATION_REVIEW_STATUSES = [
+  "PENDING",
+  "UNDER_REVIEW",
+  "INFO_REQUESTED",
+  "APPROVED",
+  "REJECTED",
+] as const;
+
+export type BackendRegistrationReviewStatus =
+  (typeof BACKEND_REGISTRATION_REVIEW_STATUSES)[number];
+
+export const BACKEND_REGISTRATION_REVIEW_DECISIONS = [
+  "UNDER_REVIEW",
+  "INFO_REQUESTED",
+  "APPROVED",
+  "REJECTED",
+] as const;
+
+export type BackendRegistrationReviewDecision =
+  (typeof BACKEND_REGISTRATION_REVIEW_DECISIONS)[number];
+
+const NO_CONTROL_CHARS_REGEX = /^[^\x00-\x1F\x7F]+$/;
+
+const httpOrHttpsUrlSchema = z
+  .url("Enter a valid URL (e.g. https://school.example.edu).")
+  .trim()
+  .refine(
+    (val) => {
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "Website URL must start with http:// or https://." }
+  );
+
+export const updatePlatformOrganizationMetadataRequestSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Organization name must be at least 2 characters.")
+      .max(200, "Organization name must not exceed 200 characters.")
+      .regex(NO_CONTROL_CHARS_REGEX, "Organization name contains invalid characters.")
+      .optional(),
+    institutionType: z.enum(BACKEND_ORG_INSTITUTION_TYPES).optional(),
+    country: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, "Country must be a 2-letter ISO-3166 alpha-2 code.")
+      .transform((v) => v.toUpperCase())
+      .optional(),
+    currency: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{3}$/, "Currency must be a 3-letter ISO-4217 code.")
+      .transform((v) => v.toUpperCase())
+      .optional(),
+    timezone: z
+      .string()
+      .trim()
+      .min(3, "Timezone must be at least 3 characters.")
+      .max(80, "Timezone must not exceed 80 characters.")
+      .regex(NO_CONTROL_CHARS_REGEX, "Timezone contains invalid characters.")
+      .optional(),
+    contactEmail: z
+      .email("Enter a valid contact email address.")
+      .max(255, "Email must not exceed 255 characters.")
+      .optional(),
+    contactPhone: z
+      .string()
+      .trim()
+      .max(40, "Phone number must not exceed 40 characters.")
+      .regex(/^[+0-9()\-\s.]{0,40}$/, "Phone number contains unsupported characters.")
+      .nullable()
+      .optional(),
+    website: httpOrHttpsUrlSchema.nullable().optional(),
+  })
+  .strict();
+
+export type UpdatePlatformOrganizationMetadataRequest = z.infer<
+  typeof updatePlatformOrganizationMetadataRequestSchema
+>;
+
+export const transitionOrganizationLifecycleRequestSchema = z
+  .object({
+    targetStatus: z.enum(BACKEND_ORG_LIFECYCLE_STATUSES_UPPER),
+    reason: z
+      .string()
+      .trim()
+      .min(3, "Provide a reason of at least 3 characters.")
+      .max(500, "Reason must not exceed 500 characters."),
+    effectiveAt: z.iso.datetime("Effective timestamp must be a valid ISO datetime.").optional(),
+  })
+  .strict();
+
+export type TransitionOrganizationLifecycleRequest = z.infer<
+  typeof transitionOrganizationLifecycleRequestSchema
+>;
+
+export const createPlatformCampusRequestSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Campus name must be at least 2 characters.")
+      .max(160, "Campus name must not exceed 160 characters."),
+    code: z
+      .string()
+      .trim()
+      .min(2, "Campus code must be at least 2 characters.")
+      .max(32, "Campus code must not exceed 32 characters.")
+      .transform((v) => v.toUpperCase()),
+    isPrimary: z.boolean().default(false),
+    timezone: z
+      .string()
+      .trim()
+      .min(3, "Timezone must be at least 3 characters.")
+      .max(80, "Timezone must not exceed 80 characters.")
+      .optional(),
+    email: z.email("Enter a valid campus email address.").max(255).optional(),
+    phone: z
+      .string()
+      .trim()
+      .max(40, "Phone number must not exceed 40 characters.")
+      .optional(),
+    addressLine1: z.string().trim().max(240, "Address must not exceed 240 characters.").optional(),
+    city: z.string().trim().max(100, "City must not exceed 100 characters.").optional(),
+    country: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, "Country must be a 2-letter ISO-3166 alpha-2 code.")
+      .transform((v) => v.toUpperCase())
+      .optional(),
+  })
+  .strict();
+
+export type CreatePlatformCampusRequest = z.infer<
+  typeof createPlatformCampusRequestSchema
+>;
+
+export const upsertRegistrationReviewRequestSchema = z
+  .object({
+    tenantId: z.uuid("Organization ID must be a valid UUID."),
+    submittedByEmail: z.email("Enter a valid email address.").max(255).optional(),
+    checklist: z.record(z.string(), z.boolean()).default({}),
+    reviewNotes: z.string().trim().max(1000, "Review notes must not exceed 1000 characters.").optional(),
+  })
+  .strict();
+
+export type UpsertRegistrationReviewRequest = z.infer<
+  typeof upsertRegistrationReviewRequestSchema
+>;
+
+export const decideRegistrationReviewRequestSchema = z
+  .object({
+    decision: z.enum(BACKEND_REGISTRATION_REVIEW_DECISIONS),
+    checklist: z.record(z.string(), z.boolean()).optional(),
+    reviewNotes: z.string().trim().max(1000, "Review notes must not exceed 1000 characters.").optional(),
+    rejectionReason: z
+      .string()
+      .trim()
+      .min(3, "Rejection reason must be at least 3 characters.")
+      .max(500, "Rejection reason must not exceed 500 characters.")
+      .optional(),
+  })
+  .strict();
+
+export type DecideRegistrationReviewRequest = z.infer<
+  typeof decideRegistrationReviewRequestSchema
+>;
+
+export const platformOrganizationRecordSchema = z
+  .object({
+    id: z.uuid("Organization ID must be a valid UUID."),
+    name: z.string().trim().min(1),
+    code: z.string().trim().min(1),
+    slug: z.string().trim().min(1),
+    lifecycleStatus: z.string().trim().min(1),
+    lifecycleReason: z.string().nullable().optional(),
+    institutionType: z.string().trim().min(1).optional(),
+    country: z.string().trim().min(2).nullable().optional(),
+    currency: z.string().trim().min(3).nullable().optional(),
+    timezone: z.string().trim().min(1).nullable().optional(),
+    contactEmail: z.string().trim().nullable().optional(),
+    contactPhone: z.string().trim().nullable().optional(),
+    website: z.string().trim().nullable().optional(),
+    updatedAt: isoDateOrDateTimeSchema.optional(),
+  })
+  .passthrough();
+
+export type PlatformOrganizationRecordDto = z.infer<
+  typeof platformOrganizationRecordSchema
+>;
+
+export const platformCampusRecordSchema = z
+  .object({
+    id: z.uuid("Campus ID must be a valid UUID."),
+    tenantId: z.uuid("Tenant ID must be a valid UUID."),
+    name: z.string().trim().min(1),
+    code: z.string().trim().min(1),
+    status: z.string().trim().min(1),
+    isMainCampus: z.boolean(),
+    type: z.string().trim().min(1).optional(),
+    createdAt: isoDateOrDateTimeSchema.optional(),
+  })
+  .passthrough();
+
+export type PlatformCampusRecordDto = z.infer<
+  typeof platformCampusRecordSchema
+>;
+
+export const platformRegistrationReviewRecordSchema = z
+  .object({
+    id: z.uuid("Registration review ID must be a valid UUID."),
+    tenantId: z.uuid("Tenant ID must be a valid UUID."),
+    status: z.string().trim().min(1),
+    submittedByEmail: z.string().nullable().optional(),
+    checklist: z.record(z.string(), z.boolean()).optional(),
+    reviewNotes: z.string().nullable().optional(),
+    rejectionReason: z.string().nullable().optional(),
+    reviewedAt: nullableIsoDateTimeSchema.optional(),
+    createdAt: isoDateOrDateTimeSchema,
+    updatedAt: isoDateOrDateTimeSchema,
+  })
+  .passthrough();
+
+export type PlatformRegistrationReviewRecordDto = z.infer<
+  typeof platformRegistrationReviewRecordSchema
+>;
+
 export const platformTenantSubscriptionDetailSchema = z
   .object({
     tenantId: nonEmptyIdSchema,
@@ -1800,6 +2084,13 @@ export const platformAnalyticsSchema = z.object({
         count: z.number().int().min(0),
       })
     ),
+    commercialCoverage: z
+      .object({
+        totalProvisioned: z.number().int().min(0),
+        withCommercialProfile: z.number().int().min(0),
+        baselineProvisioningOnly: z.number().int().min(0),
+      })
+      .optional(),
   }),
   billing: z.object({
     revenueByCurrency: z.array(
@@ -1854,6 +2145,7 @@ export type PlatformAnalyticsDto = z.infer<typeof platformAnalyticsSchema>;
 
 export const platformSystemMonitoringSchema = z.object({
   timestamp: isoDateOrDateTimeSchema,
+  overallStatus: z.enum(["healthy", "degraded", "unhealthy"]).optional(),
   infrastructure: z.object({
     postgresql: z.object({
       status: z.string().trim().min(1),
@@ -1863,11 +2155,13 @@ export const platformSystemMonitoringSchema = z.object({
       status: z.string().trim().min(1),
       latencyMs: z.number().min(0).optional(),
       workerHeartbeatsCount: z.number().int().min(0),
+      workerHeartbeatsScanTruncated: z.boolean().optional(),
       dlqCount: z.number().int().min(0),
     }),
   }),
   queuesAndWorkers: z.object({
     activeWorkerHeartbeats: z.number().int().min(0),
+    workerHeartbeatsScanTruncated: z.boolean().optional(),
     schedulerDlqJobs: z.number().int().min(0),
     provisioningInProgress: z.number().int().min(0),
     provisioningFailed: z.number().int().min(0),
@@ -1881,6 +2175,11 @@ export const platformSystemMonitoringSchema = z.object({
   }),
   notificationsSummary: z.object({
     sampledTenantsCount: z.number().int().min(0),
+    tenantsWithSnapshotsCount: z.number().int().min(0).optional(),
+    totalActiveTenantsCount: z.number().int().min(0).optional(),
+    aggregationScope: z.string().trim().min(1).optional(),
+    isSampled: z.boolean().optional(),
+    coverageComplete: z.boolean().optional(),
     deliveredCount: z.number().int().min(0),
     failedCount: z.number().int().min(0),
   }),
@@ -2079,7 +2378,7 @@ export const platformAuditExportReceiptSchema = z
     sha256Digest: z.string().regex(/^[a-f0-9]{64}$/i),
     createdAt: isoDateOrDateTimeSchema,
   })
-  .passthrough();
+  .strip();
 
 export type PlatformAuditExportReceiptDto = z.infer<
   typeof platformAuditExportReceiptSchema

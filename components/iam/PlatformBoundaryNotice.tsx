@@ -3,7 +3,11 @@
 import React from 'react';
 import { ShieldCheck, AlertTriangle, KeyRound } from 'lucide-react';
 
-export function PlatformBoundaryNotice() {
+interface PlatformBoundaryNoticeProps {
+  isLiveApiMode?: boolean;
+}
+
+export function PlatformBoundaryNotice({ isLiveApiMode = false }: PlatformBoundaryNoticeProps) {
   return (
     <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4 text-xs space-y-2 text-foreground">
       <div className="flex items-center gap-2 font-bold text-amber-600 dark:text-amber-400">
@@ -24,7 +28,7 @@ export function PlatformBoundaryNotice() {
         </span>
         <span className="flex items-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-          Deterministic Local State Simulation
+          {isLiveApiMode ? 'Backend-Authoritative Control Plane' : 'Deterministic Local State Simulation'}
         </span>
       </div>
     </div>

@@ -18,12 +18,13 @@ import { PlatformAuthLoadingScreen } from '@/components/auth/PlatformAuthLoading
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { Badge } from '@/components/ui/Badge';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { isPlatformCsrfErrorCode } from '@/lib/api/dataSource';
 import { buildOnboardingRedirectUrl } from '@/lib/auth/onboardingFlow';
 import {
   isPlatformDevControlsEnabled,
   isPlatformMockAuthEnabled,
 } from '@/lib/auth/platformAuthConfig';
-import { getPlatformDemoAccounts } from '@/lib/auth/platformDemoAccounts';
+import type { PlatformDemoAccount } from '@/lib/types/auth';
 import { getSafePlatformReturnUrl } from '@/lib/auth/urlSecurity';
 
 function PlatformLoginForm() {
@@ -44,7 +45,22 @@ function PlatformLoginForm() {
     process.env.NODE_ENV !== 'production' && isPlatformMockAuthEnabled();
   const devControlsEnabled =
     process.env.NODE_ENV !== 'production' && isPlatformDevControlsEnabled();
-  const demoAccounts = devControlsEnabled ? getPlatformDemoAccounts() : [];
+  const [demoAccounts, setDemoAccounts] = useState<PlatformDemoAccount[]>([]);
+
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production' || !devControlsEnabled) {
+      return;
+    }
+    let active = true;
+    import('@/lib/auth/platformDemoAccounts')
+      .then((mod) => {
+        if (active) setDemoAccounts(mod.getPlatformDemoAccounts());
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [devControlsEnabled]);
 
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
@@ -55,6 +71,7 @@ function PlatformLoginForm() {
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
 
   const isRestrictedState =
     authState === 'PASSWORD_CHANGE_REQUIRED' ||
@@ -99,6 +116,7 @@ function PlatformLoginForm() {
       return;
     }
     setErrorMessage(null);
+    setErrorCode(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
@@ -145,6 +163,7 @@ function PlatformLoginForm() {
         return;
       }
 
+      setErrorCode(res.errorCode ?? null);
       setErrorMessage(res.error);
     } finally {
       submittingRef.current = false;
@@ -237,7 +256,21 @@ function PlatformLoginForm() {
         )}
 
         {errorMessage && (
-          <AlertBanner variant="error" title="Authentication Failed">
+          <AlertBanner
+            variant="error"
+            title="Authentication Failed"
+            action={
+              isPlatformCsrfErrorCode(errorCode) ? (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/30 bg-background/80 text-xs font-semibold hover:bg-background cursor-pointer"
+                >
+                  Refresh Page
+                </button>
+              ) : undefined
+            }
+          >
             {errorMessage}
           </AlertBanner>
         )}

@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { usePlatformStore } from '@/components/providers/PlatformStoreContext';
+import { usePlatformStore } from '@/components/providers/platformStoreCore';
 import { usePlatformAuth } from '@/components/providers/PlatformAuthContext';
+import { getPlatformDataSourceMode } from '@/lib/api/dataSource';
 import { isPlatformDevControlsEnabled } from '@/lib/auth/platformAuthConfig';
+import { SupportDeskLiveView } from '@/components/support/SupportDeskLiveView';
 import { SupportNotice } from '@/components/support/SupportNotice';
 import { SupportOperationsOverviewPanel } from '@/components/support/SupportOperationsOverviewPanel';
 import { TicketRegistryPanel } from '@/components/support/TicketRegistryPanel';
@@ -25,12 +27,10 @@ import {
   BookOpen,
   Star,
   BarChart3,
-  CheckCircle2,
-  AlertTriangle,
   RotateCcw,
 } from 'lucide-react';
 
-export default function SupportDeskGovernancePage() {
+function SupportDeskMockWorkspace() {
   const { user, can } = usePlatformAuth();
   const {
     supportTickets,
@@ -42,7 +42,7 @@ export default function SupportDeskGovernancePage() {
   } = usePlatformStore();
 
   const [activeTab, setActiveTab] = useState<string>('overview');
-  const [ticketFilters, setTicketFilters] = useState<Record<string, any>>({});
+  const [ticketFilters, setTicketFilters] = useState<Record<string, unknown>>({});
   const [initialTicketId, setInitialTicketId] = useState<string | null>(null);
   const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
 
@@ -55,7 +55,7 @@ export default function SupportDeskGovernancePage() {
     const timer = setTimeout(() => {
       const params = new URLSearchParams(window.location.search);
       const ticketParam = params.get('ticket');
-      const orgParam = params.get('organizationId');
+      const orgParam = params.get('organizationId') || params.get('tenantId');
       if (ticketParam) {
         setInitialTicketId(ticketParam);
         setActiveTab('tickets');
@@ -67,8 +67,7 @@ export default function SupportDeskGovernancePage() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Helper for cross-panel navigation
-  const handleNavigateTab = (tabId: string, filters?: Record<string, any>) => {
+  const handleNavigateTab = (tabId: string, filters?: Record<string, unknown>) => {
     if (filters) {
       setTicketFilters(filters);
     }
@@ -129,14 +128,13 @@ export default function SupportDeskGovernancePage() {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      {/* Page Header */}
       <PageHeader
         title="Support Desk & Customer Success Governance"
         description="Enterprise multi-tenant assistance workspace, ticket lifecycle workflows, neutral age tracking, internal notes, and school success monitoring."
         badge={
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
             <LifeBuoy className="w-3 h-3" />
-            P0-6 Support Workflows Active
+            Development Mock Mode
           </span>
         }
         actions={
@@ -154,13 +152,10 @@ export default function SupportDeskGovernancePage() {
         }
       />
 
-      {/* Non-negotiable Architecture Notice */}
       <SupportNotice />
 
-      {/* Tab Navigation */}
       <Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
 
-      {/* Tab Panels */}
       <div>
         {activeTab === 'overview' && (
           <SupportOperationsOverviewPanel
@@ -211,5 +206,26 @@ export default function SupportDeskGovernancePage() {
         variant="warning"
       />
     </div>
+  );
+}
+
+export default function SupportDeskGovernancePage() {
+  const isMockMode =
+    process.env.NODE_ENV !== 'production' && getPlatformDataSourceMode() !== 'api';
+
+  if (isMockMode) {
+    return <SupportDeskMockWorkspace />;
+  }
+
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-7xl mx-auto py-12 text-center text-xs text-muted-foreground">
+          Loading live support desk…
+        </div>
+      }
+    >
+      <SupportDeskLiveView />
+    </Suspense>
   );
 }
